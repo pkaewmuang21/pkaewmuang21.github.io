@@ -2,9 +2,10 @@
 import { html, icon, $, $$, emptyState, skelLines, toast, busy } from '../core/ui.js';
 import { session } from '../core/session.js';
 import { setParams } from '../core/router.js';
-import { dateMedium, dateShort, ymd } from '../core/format.js';
-import { serviceOf, systemColors, systemPill } from '../core/codes.js';
+import { dateMedium, dateShort, ymd, toDate } from '../core/format.js';
+import { serviceOf, isReferral, systemColors, systemPill } from '../core/codes.js';
 import * as api from '../data/api.js';
+import * as co from '../data/coord.js';
 
 const TABS = [
   { id: 'serviceType', label: 'ประเภทบริการ', ic: 'stethoscope' },
@@ -12,12 +13,14 @@ const TABS = [
   { id: 'diagnosis', label: 'การวินิจฉัย + Disease system', ic: 'clipboard' },
   { id: 'medicine', label: 'การใช้ยา', ic: 'pill' },
   { id: 'patient', label: 'รายผู้ใช้บริการ', ic: 'list' },
+  { id: 'coord', label: 'งานประสานงาน (Workload)', ic: 'clipboardCheck' },
 ];
 const PRESETS = [
   { id: 'today', label: 'วันนี้' },
   { id: 'week', label: 'สัปดาห์นี้' },
   { id: 'month', label: 'เดือนนี้' },
   { id: 'lastMonth', label: 'เดือนที่แล้ว' },
+  { id: 'year', label: '12 เดือน' },
   { id: 'custom', label: 'กำหนดเอง' },
 ];
 const TOP_BARS = 10;
@@ -26,6 +29,7 @@ function presetRange(id) {
   const t = new Date(); t.setHours(0, 0, 0, 0);
   if (id === 'today') return [ymd(t), ymd(t)];
   if (id === 'week') { const s = new Date(t); s.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return [ymd(s), ymd(t)]; }
+  if (id === 'year') return [ymd(new Date(t.getFullYear(), t.getMonth() - 11, 1)), ymd(t)];
   if (id === 'lastMonth') return [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))];
   return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)]; // month
 }
@@ -63,6 +67,7 @@ export default {
 
 /* ---------------- data ---------------- */
 async function load() {
+  loadCoord();
   const token = ++st.token;
   st.data = null; st.err = false;
   syncParams();
@@ -83,6 +88,71 @@ async function load() {
     st.err = true;
   }
   renderBody();
+}
+
+/* งานประสานงาน (Task 3) — ไม่ผูก location · โหลดแยกจากบันทึกการรักษา */
+async function loadCoord() {
+  st.co = null; st.coErr = false;
+  try { st.co = await co.listCoordinations(); } catch (e) { console.error('coord', e); st.coErr = true; }
+  if (st.tab === 'coord') renderBody();
+}
+const TH_MONTH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const monthText = (m) => { const [y, mm] = m.split('-').map(Number); return `${TH_MONTH[mm - 1]} ${y + 543}`; };
+function monthsIn(from, to) {
+  const out = []; const [y1, m1] = from.split('-').map(Number); const [y2, m2] = to.split('-').map(Number);
+  for (let y = y1, m = m1; y < y2 || (y === y2 && m <= m2); m === 12 ? (y++, m = 1) : m++) out.push(`${y}-${String(m).padStart(2, '0')}`);
+  return out;
+}
+function coordCompute() {
+  const months = monthsIn(st.from, st.to);
+  const rows = co.monthlyWorkload(st.co, months);
+  const W = co.WORKSTREAMS;
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+  return {
+    rowsData: rows,
+    tableTitle: 'Monthly Workload ตาม Workstream',
+    header: ['เดือน', ...W.map((w) => w.label), 'รวม'], align: ['', ...W.map(() => 'r'), 'r'],
+    rows: rows.map((r) => [monthText(r.month), ...W.map((w) => r[w.id]), r.total]),
+    total: ['รวม', ...W.map((w) => sum(w.id)), sum('total')],
+    chart: { title: 'Workload ตาม Workstream', labels: W.map((w) => w.label), values: W.map((w) => sum(w.id)) },
+  };
+}
+function coordBody(body) {
+  const exp = $('[data-export]', root);
+  if (st.coErr) { exp.disabled = true; body.innerHTML = String(html`<div class="card">${emptyState({ ic: 'wifiOff', err: true, title: 'โหลดงานประสานงานไม่สำเร็จ', action: html`<button class="btn" data-retry>${icon('refresh')}ลองอีกครั้ง</button>` })}</div>`); $('[data-retry]', body).onclick = loadCoord; return; }
+  if (!st.co) { exp.disabled = true; body.innerHTML = String(html`<div class="card rcard">${skelLines(6, 22)}</div>`); return; }
+  const r = coordCompute(); st.current = r; exp.disabled = false;
+  const W = co.WORKSTREAMS;
+  const uniq = (ws) => new Set(r.rowsData.flatMap((x) => (ws ? x.cases[ws] : W.flatMap((w) => x.cases[w.id])).map((c) => c.id))).size;
+  const sel = st.coSel && r.rowsData.find((x) => x.month === st.coSel.month);
+  const selCases = sel ? (st.coSel.ws ? sel.cases[st.coSel.ws] : W.flatMap((w) => sel.cases[w.id])) : [];
+  const cell = (month, ws, v) => html`<td class="r num">${v ? html`<button type="button" class="linkbtn${st.coSel?.month === month && (st.coSel?.ws || '') === ws ? ' on' : ''}" data-cell="${month}|${ws}">${v}</button>` : html`<span class="muted">0</span>`}</td>`;
+  const actsIn = (c, m) => [ ...(toDate(c.createdAt) && ymd(toDate(c.createdAt)).startsWith(m) ? ['สร้างงาน'] : []), ...(c.followups || []).filter((f) => String(f.date).startsWith(m)).map((f) => `Follow-up ${dateShort(f.date + 'T00:00')}`)];
+  body.innerHTML = String(html`
+    <div class="stats">
+      <div class="stat"><span class="k">งานประสานงานที่มี Action</span><span class="v">${uniq('')}<small>กรณี</small></span><span class="small muted">${rangeText(st.from, st.to)} · นับ 1 ครั้ง/เดือน/กรณี</span></div>
+      ${W.map((w) => html`<div class="stat"><span class="k">${w.label}</span><span class="v">${uniq(w.id)}<small>กรณี</small></span><span class="small muted">${r.total[1 + W.indexOf(w)]} ครั้ง-เดือน</span></div>`)}
+    </div>
+    <section class="card rtable">
+      <div class="rtable-h"><h2>${r.tableTitle}</h2><span class="small muted">นับเดือนที่สร้างงานหรือมี Follow-up · Reminder ไม่นับ · คลิกตัวเลขเพื่อดูรายการ</span></div>
+      <div class="scroll-x"><table class="table">
+        <thead><tr>${r.header.map((h, i) => html`<th class="${i ? 'r' : ''}">${h}</th>`)}</tr></thead>
+        <tbody>${r.rowsData.map((x) => html`<tr><td>${monthText(x.month)}</td>${W.map((w) => cell(x.month, w.id, x[w.id]))}${cell(x.month, '', x.total)}</tr>`)}</tbody>
+        <tfoot><tr>${r.total.map((v, i) => html`<td class="${i ? 'r num' : ''}">${v}</td>`)}</tr></tfoot>
+      </table></div>
+    </section>
+    ${sel ? html`<section class="card rtable">
+      <div class="rtable-h"><h2>${monthText(sel.month)} · ${st.coSel.ws ? co.wsOf(st.coSel.ws).label : 'ทุก Workstream'}</h2><span class="small muted">${selCases.length} กรณี</span></div>
+      <div class="scroll-x"><table class="table">
+        <thead><tr><th>รหัส</th><th>Subject</th><th>Workstream</th><th>หน่วยงาน</th><th>Action ในเดือน</th><th>สถานะ</th></tr></thead>
+        <tbody>${selCases.map((c) => html`<tr><td class="num"><a href="#/coordination?${c.status === 'completed' ? 'tab=history&' : ''}id=${c.id}">${c.code}</a></td><td>${c.subject}</td><td>${co.wsOf(c.workstream)?.short}</td><td>${c.party}</td><td class="small">${actsIn(c, sel.month).join(', ')}</td><td>${co.CO_STATUS[c.status]}</td></tr>`)}</tbody>
+      </table></div>
+    </section>` : ''}`);
+  body.querySelectorAll('[data-cell]').forEach((b) => (b.onclick = () => {
+    const [month, ws] = b.dataset.cell.split('|');
+    st.coSel = st.coSel?.month === month && (st.coSel.ws || '') === ws ? null : { month, ws };
+    renderBody();
+  }));
 }
 
 function syncParams() {
@@ -176,13 +246,17 @@ function kpis(cards) {
   const dx = groupCount(cards.filter((c) => c.diagnosis), (c) => c.diagnosis);
   const top = dx[0];
   const topCode = top ? st.data.icd(top.label)?.code : '';
-  const em = cards.filter((c) => serviceOf(c.serviceType)?.key === 'emergency');
-  const ref = cards.filter((c) => serviceOf(c.serviceType)?.key === 'refer');
+  // อุบัติเหตุ + ฉุกเฉิน (รวมค่าเดิม "อุบัติเหตุ/ฉุกเฉิน" ที่บันทึกก่อนแยกประเภท)
+  const em = cards.filter((c) => serviceOf(c.serviceType)?.em);
+  const emBy = (k) => em.filter((c) => serviceOf(c.serviceType).key === k).length;
+  const emLegacy = emBy('emergency');
+  const emNote = `อุบัติเหตุ ${emBy('accident')} · ฉุกเฉิน ${emBy('urgentCase')}${emLegacy ? ` · ไม่แยก ${emLegacy}` : ''}`;
+  const ref = cards.filter(isReferral);
   const refCodes = [...new Set(ref.map((c) => st.data.icd(c.diagnosis)?.code || c.diagnosis).filter(Boolean))];
   return html`<div class="stats">
     <div class="stat"><span class="k">การเข้ารับบริการ</span><span class="v">${cards.length}<small>ครั้ง</small></span><span class="small muted">${people} คน · เฉลี่ย ${(cards.length / workdays(st.from, st.to)).toFixed(1)} ครั้ง/วันทำงาน</span></div>
     <div class="stat"><span class="k">การวินิจฉัยต่างกัน</span><span class="v">${dx.length}<small>รายการ</small></span><span class="small muted">${top ? `พบบ่อยสุด ${topCode ? topCode + ' ' : ''}${top.label}` : '-'}</span></div>
-    <div class="stat${em.length ? ' alert' : ''}"><span class="k">${icon('siren', 'sm')}อุบัติเหตุ/ฉุกเฉิน</span><span class="v">${em.length}<small>ครั้ง</small></span><span class="small muted">${fmtPct(em.length, cards.length)} ของทั้งหมด</span></div>
+    <div class="stat${em.length ? ' alert' : ''}"><span class="k">${icon('siren', 'sm')}อุบัติเหตุ/ฉุกเฉิน</span><span class="v">${em.length}<small>ครั้ง</small></span><span class="small muted">${fmtPct(em.length, cards.length)} ของทั้งหมด · ${emNote}</span></div>
     <div class="stat"><span class="k">${icon('external', 'sm')}ส่งต่อ</span><span class="v">${ref.length}<small>ครั้ง</small></span><span class="small muted">${refCodes.slice(0, 3).join(', ') || '-'}${refCodes.length > 3 ? ' …' : ''}</span></div>
   </div>`;
 }
@@ -333,6 +407,7 @@ function tableCard(r) {
 function renderBody() {
   const body = $('[data-body]', root);
   const exp = $('[data-export]', root);
+  if (st.tab === 'coord') return coordBody(body);
   if (st.err) {
     exp.disabled = true;
     body.innerHTML = String(html`<div class="card">${emptyState({ ic: 'wifiOff', err: true, title: 'โหลดข้อมูลรายงานไม่สำเร็จ', text: 'ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง', action: html`<button class="btn" data-retry>${icon('refresh')}ลองอีกครั้ง</button>` })}</div>`);
@@ -376,7 +451,7 @@ async function doExport() {
     const { exportReport } = await import('../core/excel.js');
     await exportReport({
       title: `รายงานตาม${tab.label}`,
-      subtitle: `ช่วงวันที่: ${rangeText(st.from, st.to)} · ${st.loc || 'ทุก location'}`,
+      subtitle: `ช่วงวันที่: ${rangeText(st.from, st.to)}${st.tab === 'coord' ? ' · Monthly Workload งานประสานงาน' : ` · ${st.loc || 'ทุก location'}`}`,
       filename: `รายงาน_${tab.label.replace(/[^\wก-๙]+/g, '_')}_${st.from}_${st.to}.xlsx`,
       header: r.header, rows: r.rows, total: r.total, chart: r.chart,
     });

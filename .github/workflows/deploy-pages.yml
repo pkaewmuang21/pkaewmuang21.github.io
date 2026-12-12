@@ -1,11 +1,13 @@
-# Deploy โฟลเดอร์ app/ ขึ้น GitHub Pages ทุกครั้งที่ push เข้า main
+# Deploy โฟลเดอร์ app/ ขึ้น GitHub Pages ทุกครั้งที่ push เข้า main และทุกวันจันทร์ (อัปเดตวันหยุดจากปฏิทิน Google)
 # ตั้งค่าครั้งแรก: Settings → Pages → Build and deployment → Source: GitHub Actions
 name: Deploy to GitHub Pages
 
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/deploy-pages.yml']
+    paths: ['app/**', 'scripts/**', '.github/workflows/deploy-pages.yml']
+  schedule:
+    - cron: '0 20 * * 0' # จันทร์ 03:00 เวลาไทย
   workflow_dispatch:
 
 permissions:
@@ -25,6 +27,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # ดึงวันหยุดล่าสุด — ถ้าดึงไม่ได้ใช้ไฟล์ที่ commit ไว้
+      - run: node scripts/fetch-holidays.mjs || echo "::warning::ดึงวันหยุดไม่สำเร็จ ใช้ app/data/holidays.json เดิม"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

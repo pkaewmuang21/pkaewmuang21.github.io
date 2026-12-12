@@ -1,6 +1,8 @@
 // ชั้นข้อมูล: ทุกการอ่าน/เขียน Firestore อยู่ที่นี่ (โครงสร้าง collection/field เหมือนระบบเดิม)
 import { fb } from '../core/firebase.js';
 import { getCrypto, setCrypto, loadEmployeesCache, saveEmployeesCache } from './cache.js';
+import { lotsOf, aggregate, fefoTake, shapeLots, sumQty, newLotId } from '../core/lots.js';
+import { weeklyUsage, reorderOf } from '../core/safety-stock.js';
 
 const db = () => fb().db;
 const FieldValue = () => fb().firebase.firestore.FieldValue;
@@ -152,35 +154,82 @@ export async function addOpdCard(employeeDocId, card, staff) {
   return { id: ref.id, stockErrors };
 }
 
-/** ตัดสต็อกแบบระบบเดิม: หา medicine จากชื่อ แล้วตั้ง qty = qty - จำนวน */
+/** ตัดสต็อกเมื่อบันทึกการรักษา: หา medicine จากชื่อ แล้วตัดแบบ FEFO (Lot ที่หมดอายุก่อนออกก่อน) */
 async function deductStock(name, quantity) {
   if (!quantity) return;
   const snap = await db().collection('medicine').where('name', '==', name).get();
   if (snap.empty) return;
-  const d = snap.docs[0];
-  const qty = (Number(d.data().qty) || 0) - quantity;
-  await db().collection('medicine').doc(d.id).update({ qty, updateDate: FieldValue().serverTimestamp() });
+  await mutateMed(snap.docs[0].id, (lots) => { fefoTake(lots, quantity); });
 }
 
 /* ================= medicine ================= */
 let medicinesMem = null;
-/** รายการยาทั้งหมด [{ id, name, type, unit, qty(number), expiry, usage[] }] */
+/** รายการยาทั้งหมด [{ id, name, type, unit, qty(number), expiry, lots[], expiredQty, expiredLots[], usage[] }] */
 export async function listMedicines({ refresh = false } = {}) {
   if (medicinesMem && !refresh) return medicinesMem;
   const snap = await db().collection('medicine').get();
-  medicinesMem = docs(snap).map((m) => ({
-    ...m,
-    qty: Number(m.qty) || 0,
-    usage: Array.isArray(m.usage) ? m.usage : m.usage ? [m.usage] : [],
-  })).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'th'));
+  const usage = await usageStats(snap.docs.map((d) => ({ id: d.id, name: d.data().name }))).catch((e) => { console.error('usageStats', e); return null; });
+  medicinesMem = docs(snap).map(shapeMed).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'th'));
+  // m.reorder = { avgWk, sdWk, ss, rop, target, minStock } · null = คำนวณไม่ได้ (ใช้เกณฑ์ LOW_STOCK เดิม)
+  medicinesMem.forEach((m) => { m.reorder = usage ? reorderOf(usage[m.name], { minStock: m.minStock }) : null; });
   return medicinesMem;
 }
+/* ยอดจ่ายรายสัปดาห์ (บันทึกการรักษา + จ่ายให้สาขาอื่น) — โหลดใหม่ทุก 30 นาที (ค่า Safety Stock ไม่ต้องเปลี่ยนทุกครั้งที่จ่ายยา) */
+let usageMem = null;
+async function usageStats(meds) {
+  if (usageMem && Date.now() - usageMem.at < 30 * 60e3) return usageMem.data;
+  const [snap, other] = await Promise.all([
+    db().collectionGroup('opdCard').get(),
+    Promise.all(meds.map(async (m) => (await txRef(m.id).where('subType', '==', 'Distribute to Other site').get()).docs
+      .map((d) => d.data()).filter((t) => t.type === 'dispense').map((t) => ({ name: m.name, date: t.createDate, qty: t.qty })))).then((a) => a.flat()),
+  ]);
+  usageMem = { at: Date.now(), data: weeklyUsage(snap.docs.map((d) => d.data()), other) };
+  return usageMem.data;
+}
+/** ตั้งจุดสั่งซื้อขั้นต่ำเอง (0 = ใช้ค่าที่คำนวณ) */
+export async function setMinStock(id, minStock, staff) {
+  await db().collection('medicine').doc(id).update({ minStock: Math.max(0, Number(minStock) || 0), minStockBy: staff.name, minStockAt: FieldValue().serverTimestamp() });
+  medicinesMem = null;
+}
+export const invalidateMedicines = () => { medicinesMem = null; };
+function shapeMed(m) {
+  return {
+    ...m,
+    active: m.active !== false, // inactive = ไม่แสดง/ไม่ใช้ที่ไหน (บันทึกการรักษา, Alert, ตรวจไตรมาส, จัดซื้อ) จนกว่าจะเปิดใช้ที่หน้าคลังยา
+    qty: Number(m.qty) || 0,
+    usage: Array.isArray(m.usage) ? m.usage : m.usage ? [m.usage] : [],
+    ...shapeLots(m),
+  };
+}
 
-/** แก้ไขยา (field เหมือนระบบเดิม; ระบบเดิมเขียน createdBy ทับด้วยผู้แก้ไข) */
-export async function updateMedicine(id, { name, type, expiry, qty }, staff) {
+/**
+ * แก้ Lot ของยา 1 รายการใน transaction: fn(lots, data) แก้ lots ในที่ (คืน false = ไม่ต้องเขียน)
+ * เขียน lots + qty + expiry กลับพร้อมกัน · extra(data) = field อื่นที่ต้องเขียนเพิ่ม
+ * คืน { before, after, lots } (ยอดรวมก่อน/หลัง)
+ */
+async function mutateMed(id, fn, extra = {}) {
+  const ref = db().collection('medicine').doc(id);
+  const out = await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw Object.assign(new Error('ไม่พบรายการยา'), { code: 'not-found' });
+    const data = snap.data();
+    const lots = lotsOf(data);
+    const before = sumQty(lots);
+    const r = fn(lots, data);
+    if (r === false) return { before, after: before, lots, skipped: true };
+    const agg = aggregate(lots);
+    tx.update(ref, { ...agg, ...extra, updateDate: FieldValue().serverTimestamp() });
+    return { before, after: agg.qty, lots: agg.lots, result: r };
+  });
+  medicinesMem = null;
+  return out;
+}
+const txRef = (id) => db().collection('medicine').doc(id).collection('transactions');
+
+/** แก้ไขชื่อ/ประเภทยา (จำนวนและวันหมดอายุแก้ที่ระดับ Lot) — ระบบเดิมเขียน createdBy ทับด้วยผู้แก้ไข */
+export async function updateMedicine(id, { name, type }, staff) {
   await db().collection('medicine').doc(id).update({
-    name, type, expiry, qty: Number(qty) || 0,
-    updateDate: FieldValue().serverTimestamp(), createdBy: staff.name,
+    name, type, updateDate: FieldValue().serverTimestamp(), createdBy: staff.name,
   });
   medicinesMem = null;
 }
@@ -195,27 +244,104 @@ export async function deleteMedicine(id) {
 }
 
 /**
- * รับยาเข้า / จ่ายยาออก (เหมือนระบบเดิม): เพิ่ม transactions แล้วปรับ qty
+ * รับยาเข้า / จ่ายยาออก: ปรับ Lot แล้วเพิ่ม transactions (field เดิม + lotId/lotNo/expiry)
  * type: 'receive' | 'dispense', subType: 'Receive' | 'Expire' | 'Distribute to Other site' | 'Internal Supplies Requisition'
+ * รับเข้า: ระบุ lotNo + expiry (ตรงกับ Lot เดิม = เพิ่มเข้า Lot นั้น) · จ่ายออก: lotId (ว่าง = FEFO)
  */
-export async function addMedicineTransaction(id, { type, subType, qty, date }, staff) {
-  const ref = db().collection('medicine').doc(id);
-  const snap = await ref.get();
-  const current = Number(snap.data()?.qty) || 0;
-  const newQty = type === 'receive' ? current + qty : current - qty;
-  await ref.collection('transactions').add({
-    createdBy: staff.name,
-    createDate: fb().firebase.firestore.Timestamp.fromDate(new Date(date)),
-    qty, type, subType,
+export async function addMedicineTransaction(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '' }, staff) {
+  let moves = [];
+  const r = await mutateMed(id, (lots) => {
+    if (type === 'receive') {
+      let lot = lots.find((l) => (l.lotNo || '') === (lotNo || '') && l.expiry === expiry);
+      if (!lot) { lot = { id: newLotId(), lotNo, expiry, qty: 0 }; lots.push(lot); }
+      lot.qty += qty;
+      moves = [{ lotId: lot.id, lotNo: lot.lotNo, expiry: lot.expiry, qty }];
+    } else if (lotId) {
+      const lot = lots.find((l) => l.id === lotId);
+      if (!lot) throw Object.assign(new Error('ไม่พบ Lot'), { code: 'no-lot' });
+      if (qty > lot.qty) throw Object.assign(new Error('จำนวนเกินคงเหลือใน Lot'), { code: 'over' });
+      lot.qty -= qty;
+      moves = [{ lotId: lot.id, lotNo: lot.lotNo, expiry: lot.expiry, qty }];
+    } else moves = fefoTake(lots, qty);
   });
-  await ref.update({ qty: newQty, updateDate: FieldValue().serverTimestamp() });
+  const createDate = fb().firebase.firestore.Timestamp.fromDate(new Date(date));
+  await Promise.all(moves.map((m) => txRef(id).add({ createdBy: staff.name, createDate, qty: m.qty, type, subType, lotId: m.lotId, lotNo: m.lotNo, expiry: m.expiry })));
+  return r.after;
+}
+
+/**
+ * แก้ไข Lot (Lot No / วันหมดอายุ / จำนวน) — จำนวนที่เปลี่ยนบันทึกเป็นประวัติ type 'adjust'
+ * reason: ข้อความในประวัติ เช่น 'ปรับยอด' หรือ 'Quarterly Inspection'
+ */
+export async function updateLot(id, lotId, { lotNo, expiry, qty }, staff, reason = 'ปรับยอด') {
+  let change = null;
+  const r = await mutateMed(id, (lots) => {
+    const lot = lots.find((l) => l.id === lotId);
+    if (!lot) throw Object.assign(new Error('ไม่พบ Lot'), { code: 'no-lot' });
+    const old = { ...lot };
+    if (lotNo !== undefined) lot.lotNo = lotNo;
+    if (expiry !== undefined) lot.expiry = expiry;
+    if (qty !== undefined) lot.qty = qty;
+    change = { old, lot: { ...lot }, diff: lot.qty - old.qty };
+  });
+  if (change.diff) {
+    await txRef(id).add({
+      createdBy: staff.name, createDate: fb().firebase.firestore.Timestamp.now(),
+      qty: Math.abs(change.diff), type: change.diff > 0 ? 'adjust-in' : 'adjust-out', subType: reason,
+      lotId, lotNo: change.lot.lotNo, expiry: change.lot.expiry, from: change.old.qty, to: change.lot.qty,
+    });
+  }
+  return { ...r, change };
+}
+
+/** เพิ่ม Lot ที่พบจริงแต่ไม่มีในระบบ (เช่น จากการตรวจนับ) — บันทึกประวัติเป็น adjust-in */
+export async function addLot(id, { lotNo, expiry, qty }, staff, reason = 'ปรับยอด') {
+  const lotId = newLotId();
+  const r = await mutateMed(id, (lots) => { lots.push({ id: lotId, lotNo, expiry, qty }); });
+  if (qty) await txRef(id).add({ createdBy: staff.name, createDate: fb().firebase.firestore.Timestamp.now(), qty, type: 'adjust-in', subType: reason, lotId, lotNo, expiry, from: 0, to: qty });
+  return { ...r, lotId };
+}
+
+/** เปิด/ปิดใช้งานยา (Inactive) */
+export async function setMedicineActive(id, active, staff) {
+  await db().collection('medicine').doc(id).update({
+    active, activeChangedAt: FieldValue().serverTimestamp(), activeChangedBy: staff.name,
+  });
   medicinesMem = null;
-  return newQty;
+}
+
+/* ---- ปรับครั้งเดียว: ยาคงเหลือ 0 และไม่เคยรับ/จ่ายเลย → Inactive (บันทึกผลใน taskMeta/migrations) ---- */
+const migRef = () => db().collection('taskMeta').doc('migrations');
+export async function getMigrations() {
+  return (await migRef().get()).data() || {};
+}
+/** ยาที่ active, คงเหลือ 0, ไม่มีประวัติรับ/จ่ายในคลัง และไม่เคยจ่ายในบันทึกการรักษา */
+export async function findDormantMedicines() {
+  const [meds, cards] = await Promise.all([listMedicines({ refresh: true }), listAllOpdCards({ refresh: true })]);
+  const dispensed = new Set(cards.flatMap((c) => (c.medicines || []).map((m) => m.name)));
+  const zero = meds.filter((m) => m.active && m.qty === 0 && !dispensed.has(m.name));
+  const out = [];
+  for (const m of zero) {
+    const tx = await txRef(m.id).limit(1).get();
+    if (tx.empty) out.push(m);
+  }
+  return out;
+}
+/** ids = ยาที่จะตั้งเป็น Inactive (ว่าง = ข้ามการปรับ) — ทำแล้วจะไม่ถามอีก */
+export async function runInactiveMigration(ids, staff) {
+  const now = FieldValue().serverTimestamp();
+  for (let i = 0; i < ids.length; i += 400) {
+    const batch = db().batch();
+    ids.slice(i, i + 400).forEach((id) => batch.update(db().collection('medicine').doc(id), { active: false, activeChangedAt: now, activeChangedBy: staff.name }));
+    await batch.commit();
+  }
+  await migRef().set({ inactiveZeroStock: { at: fb().firebase.firestore.Timestamp.now(), by: staff.name, count: ids.length, ids } }, { merge: true });
+  medicinesMem = null;
 }
 
 /** ประวัติรับ/จ่ายของยา (subcollection transactions) */
 export async function listMedicineTransactions(id) {
-  const snap = await db().collection('medicine').doc(id).collection('transactions').get();
+  const snap = await txRef(id).get();
   return docs(snap);
 }
 
@@ -290,6 +416,31 @@ export async function addToQueue({ employeeDocId, chiefComplaint, esi, arrivedAt
   return { id: ref.id, no };
 }
 
+/**
+ * บันทึกการรักษาโดยไม่ผ่านคิว → สร้างคิวที่ปิดแล้ว (done/referred) ให้แสดงในหน้าคิวของวันนั้น
+ * ได้เลขคิวต่อจากคิวล่าสุดของวัน · walkIn: true ไว้แยกจากคิวปกติ
+ */
+export async function addClosedQueue({ employeeDocId, chiefComplaint, esi, arrivedAt, status, opdCardId }, staff) {
+  const date = ymdLocal(arrivedAt);
+  const counterRef = db().collection('queueCounter').doc(counterId(staff.location, date));
+  const ref = db().collection('queue').doc();
+  const now = new Date();
+  const no = await db().runTransaction(async (tx) => {
+    const c = await tx.get(counterRef);
+    const next = (c.exists ? Number(c.data().last) || 0 : 0) + 1;
+    tx.set(counterRef, { location: staff.location, date, last: next });
+    tx.set(ref, {
+      date, location: staff.location, no: next, employeeDocId, chiefComplaint, esi: Number(esi),
+      status, esiHistory: [], walkIn: true, opdCardId,
+      arrivedAt: ts(arrivedAt), startedAt: ts(arrivedAt), assignedTo: staff.name,
+      closedAt: ts(now), closedBy: staff.name,
+      createdAt: ts(now), updatedAt: ts(now), createdBy: staff.name,
+    });
+    return next;
+  });
+  return { id: ref.id, no };
+}
+
 function queueUpdate(id, patch) {
   return db().collection('queue').doc(id).update({ ...patch, updatedAt: FieldValue().serverTimestamp() });
 }
@@ -308,6 +459,54 @@ export const cancelQueue = (id, reason, staff) => queueUpdate(id, { status: 'can
 export function retriageQueue(q, esi, staff) {
   const hist = [...(q.esiHistory || []), { from: q.esi, to: Number(esi), at: ts(new Date()), by: staff.name }];
   return queueUpdate(q.id, { esi: Number(esi), esiHistory: hist });
+}
+
+/* ================= followups (Referral Follow-up Card ใน Task Center) — collection ใหม่ =================
+ * doc id = opdCardId → Referral 1 รายการมี Card ได้ 1 ใบเสมอ (บันทึก/ส่งซ้ำ = เขียนทับใบเดิม ไม่สร้างใหม่)
+ * status: 'pending' | 'completed' | 'exception' · ไม่เก็บ CN (CN เข้ารหัสอยู่ใน employees) ใช้ empId แทน
+ */
+export const FOLLOWUP_OPEN = 'pending';
+
+/** สร้าง/อัปเดต Card จาก Referral — ไม่แตะข้อมูลที่พยาบาลติดตามแล้ว (diagnosis, expense, status) */
+export async function upsertFollowupFromReferral(opdCardId, { empId, hospital, referralDate, dueDate, dueCalendarOk, visitDate }, staff) {
+  const ref = db().collection('followups').doc(opdCardId);
+  const now = new Date();
+  await db().runTransaction(async (tx) => {
+    const cur = await tx.get(ref);
+    const base = { type: 'referral', opdCardId, empId, hospital, referralDate, dueDate, dueCalendarOk, visitDate, location: staff.location, updatedAt: ts(now) };
+    if (cur.exists) tx.update(ref, base);
+    else tx.set(ref, {
+      ...base, status: FOLLOWUP_OPEN,
+      diagnosis: '', diagnosisNA: false, expense: null, expenseStatus: 'pending', notAttended: false,
+      createdAt: ts(now), createdBy: staff.name,
+    });
+  });
+  return opdCardId;
+}
+
+/** ฟัง Card ทั้งหมดของ location แบบ real-time (ทุกสถานะ — แยก Active/History ฝั่งหน้าจอ) */
+export function watchFollowups(location, onData, onError) {
+  return db().collection('followups').where('location', '==', location)
+    .onSnapshot((snap) => onData(docs(snap)), (e) => { console.error('watchFollowups', e); onError && onError(e); });
+}
+
+/**
+ * บันทึกข้อมูลที่ได้จากโรงพยาบาล และ (ถ้ามี) ปิดงาน
+ * close: undefined | 'completed' | 'exception' — Card ที่ปิดแล้วแก้ไม่ได้ (ตรวจใน transaction)
+ */
+export async function saveFollowup(id, { diagnosis, diagnosisNA, expense, expenseStatus, notAttended }, close, staff) {
+  const ref = db().collection('followups').doc(id);
+  const now = new Date();
+  await db().runTransaction(async (tx) => {
+    const cur = await tx.get(ref);
+    if (!cur.exists) throw Object.assign(new Error('ไม่พบ Card'), { code: 'not-found' });
+    if (cur.data().status !== FOLLOWUP_OPEN) throw Object.assign(new Error('Card นี้ปิดงานแล้ว'), { code: 'closed' });
+    tx.update(ref, {
+      diagnosis, diagnosisNA, expense, expenseStatus, notAttended,
+      updatedAt: ts(now), updatedBy: staff.name,
+      ...(close ? { status: close, closedAt: ts(now), closedBy: staff.name } : {}),
+    });
+  });
 }
 
 function ymdLocal(d) {

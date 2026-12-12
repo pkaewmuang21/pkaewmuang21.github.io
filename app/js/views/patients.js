@@ -3,7 +3,7 @@ import { html, icon, $, emptyState, skelLines, openLayer, toast } from '../core/
 import { session } from '../core/session.js';
 import { setParams, href } from '../core/router.js';
 import { dateShort, dateMedium, time, ageYears, phone, toDate } from '../core/format.js';
-import { esiBadge, serviceTag, safetyState } from '../core/codes.js';
+import { esiBadge, serviceTag, referTag, safetyState } from '../core/codes.js';
 import * as api from '../data/api.js';
 import { openPatientForm } from './patient-form.js';
 import { openQueueRegister } from './queue-register.js';
@@ -206,7 +206,7 @@ function timeline() {
       <span class="tl-date num muted small">${dateShort(v.visitDate)}<br>${time(v.visitDate)}</span>
       <span class="tl-dot"><i></i></span>
       <span style="min-width:0"><b style="font-weight:500">${v.diagnosis || 'ไม่ระบุการวินิจฉัย'}</b> ${icd?.code ? html`<span class="muted num small">${icd.code}</span>` : ''}<br><span class="muted small">${v.chiefComplaint || '-'}</span></span>
-      ${serviceTag(v.serviceType) || html`<span></span>`}
+      <span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">${serviceTag(v.serviceType)}${referTag(v)}</span>
     </button>`;
   })}</div>`;
 }
@@ -274,7 +274,7 @@ function openVisit(v, onClose) {
         <div style="flex:1;min-width:0">
           <div class="small muted num">${dateMedium(v.visitDate)} · ${time(v.visitDate)}${v.location ? ` · ${v.location}` : ''}</div>
           <h2>${v.diagnosis || 'ไม่ระบุการวินิจฉัย'} ${icd?.code ? html`<span class="muted num" style="font-weight:400;font-size:14px">${icd.code}</span>` : ''}</h2>
-          <div style="display:flex;gap:12px;margin-top:8px;flex-wrap:wrap;align-items:center">${esiBadge(v.esiTriage)}${serviceTag(v.serviceType)}</div>
+          <div style="display:flex;gap:12px;margin-top:8px;flex-wrap:wrap;align-items:center">${esiBadge(v.esiTriage)}${serviceTag(v.serviceType)}${referTag(v)}</div>
         </div>
         <button type="button" class="btn icon ghost" aria-label="ปิด" data-close>${icon('x')}</button>
       </div>

@@ -53,6 +53,9 @@ app/
 | **5.1 ทดสอบกับข้อมูลจริง + deploy** | ทดสอบ `?mode=firebase` บนเครื่องด้วยบัญชีจริง แล้วทำตามขั้นตอน Deploy ด้านล่าง | ⏳ รอยืนยัน |
 | **Q1. คิวรอตรวจ** | collection ใหม่ `queue` + `queueCounter` (แยก location, เลขคิวรายวัน), หน้าคิว (สรุปรอตรวจ/กำลังตรวจ/ห้องสังเกต, แท็บสถานะ, เรียงตามความเร่งด่วน/เวลา — ไม่แสดงเวลารอ), เพิ่มคิว, เริ่มตรวจ, เปลี่ยน ESI, ย้ายห้องสังเกต, ยกเลิกคิว, ป้ายคิวบนแถบด้านบน, คีย์ลัด ↑↓ Enter T N | ✅ เสร็จ |
 | **Q2** | เชื่อมกับบันทึกการรักษา (กรอกจากคิว + บันทึกและปิดคิว + ส่งต่อ + ย้ายห้องสังเกต, `opdCard.queueId`), เชื่อมหน้าค้นหาพนักงาน/ฟอร์มเพิ่มพนักงาน, มุมมอง Kanban | ✅ เสร็จ |
+| **T1. Task Center — Referral Follow-up** | ช่องติ๊ก “ส่งต่อโรงพยาบาล” แยกจากประเภทบริการ — ใช้ร่วมกับประเภทใดก็ได้ (ปุ่มบันทึกสีส้ม + ไอคอนรถพยาบาล, กรอกโรงพยาบาล), Due Date = 3 วันทำการ (ไม่นับเสาร์-อาทิตย์ + วันหยุดจาก Google Calendar), สร้าง Follow-up Card อัตโนมัติ (1 Referral = 1 Card), หน้า Task Center (กำลังติดตาม/ประวัติ, กลุ่มตาม Due Date, panel บันทึก Diagnosis/ค่าใช้จ่าย/Not Attended, ปิดเป็น Completed / Completed with Exception, ปิดแล้วแก้ไม่ได้) | ✅ เสร็จ — ยังไม่ทำ: แก้ไข/ยกเลิก Referral จากต้นทาง, Dashboard |
+| **T2. Task Center — Medication Inventory & Procurement** | Lot ของยา (รับเข้าระบุ Lot/วันหมดอายุ, จ่ายออก FEFO หรือเลือก Lot, ตัดสต็อกจากบันทึกการรักษาแบบ FEFO, แก้ไข Lot), Quarterly Full Stock Inspection (วันที่ 23 ของ มี.ค./มิ.ย./ก.ย./ธ.ค. · ตรวจ Stock ติ๊ก “ตรง” หรือใส่จำนวนจริง + ตรวจ Expiry ราย Lot · ปรับคลังยาทันที), Inventory Alert (Low Stock / Near Expiry ตามเกณฑ์เดิม → Include / Do Not Include), Procurement (วันที่ 1 ของเดือน 1,3,5,7,9,11 · ดึงรายการ Include อัตโนมัติ · ติ๊ก “ส่งให้ฝ่ายจัดซื้อแล้ว” = Completed) | ✅ เสร็จ — ยังไม่ทำ: Dashboard, หน้า QA & RM (เก็บข้อมูล KPI ไว้แล้ว) |
+| **T3. Task Center — Coordination Management** | งานประสานงาน 3 Workstream (Equipment / Hospital / Internal Company) · สร้างเอง (ปุ่ม “+ งานประสานงาน”) · Coordination ID `CO-YYMM-###` (ปี พ.ศ.) · Follow-up หลายครั้งต่อกรณี (เพิ่ม/แก้/ลบ) · สถานะ In Progress / Waiting for Others / Completed (ต้องมี Completion Result) · ไม่มี Due Date/Overdue · Reminder จาก Next Follow-up Date ของ Follow-up ล่าสุด (ขึ้นตั้งแต่วันนัดจนกว่าจะบันทึก Follow-up ใหม่ · ยกเลิกเมื่อ Completed/ลบ) · แก้ไขงาน Completed ได้ (ยังอยู่ในประวัติ) · Monthly Workload ในหน้ารายงาน (นับเดือนที่สร้างหรือมี Follow-up · 1 ครั้ง/เดือน/กรณี · แยก Workstream) | ✅ เสร็จ |
 | **Q3** | จัดการคิวค้างข้ามวัน, ข้อความ error เมื่อติด Firestore rules, เอกสาร rules/index + checklist ทดสอบข้อมูลจริง | ✅ เสร็จ (รอทดสอบกับข้อมูลจริงตาม checklist) |
 
 ## Firestore สำหรับคิวรอตรวจ
@@ -61,10 +64,19 @@ app/
 
 | Collection | Document | ใช้ทำอะไร |
 |---|---|---|
-| `queue` | 1 คิว | `date`, `location`, `no`, `employeeDocId`, `chiefComplaint`, `esi`, `esiHistory`, `status` (waiting / in_progress / observe / done / referred / cancelled), `arrivedAt`, `startedAt`, `observeAt`, `closedAt`, `assignedTo`, `closedBy`, `cancelReason`, `opdCardId`, `createdBy`, `createdAt`, `updatedAt` |
+| `queue` | 1 คิว | `date`, `location`, `no`, `employeeDocId`, `chiefComplaint`, `esi`, `esiHistory`, `status` (waiting / in_progress / observe / done / referred / cancelled), `arrivedAt`, `startedAt`, `observeAt`, `closedAt`, `assignedTo`, `closedBy`, `cancelReason`, `opdCardId`, `walkIn` (true = บันทึกการรักษาโดยไม่ผ่านคิว — สร้างคิวที่ปิดแล้วให้อัตโนมัติ), `createdBy`, `createdAt`, `updatedAt` |
 | `queueCounter` | `{location}_{YYYY-MM-DD}` | `last` = เลขคิวล่าสุดของวัน (เพิ่มด้วย transaction) |
+| `followups` | id = `opdCardId` (1 Referral = 1 Card) | `type` (referral), `opdCardId`, `empId`, `hospital`, `referralDate`, `dueDate`, `dueCalendarOk`, `visitDate`, `location`, `status` (pending / completed / exception), `diagnosis`, `diagnosisNA`, `expense`, `expenseStatus` (received / pending / na), `notAttended`, `createdAt/By`, `updatedAt/By`, `closedAt/By` — ไม่เก็บ CN |
+| `tasks` | `quarterly_YYYY-Qn` / `alert_…` / `procurement_YYYY-MM` | งานยาใน Task Center: `type` (quarterly / alert / procurement), `status` (pending / completed), `items[]` — quarterly: `{ medId, name, stock: { lots[{ lotId, sys, actual, diff }], found[], discrepancy }, expiry: { lots[{ lotId, sys, actual, changed }], discrepancy }, skipped }` · alert: `{ key, kind (low/exp), medId, lotId, qty, expiry, decision (include/exclude), procId }` · procurement: `{ medId, name, qty, reasons[], source (alert/manual) }` + `sent`, `sentAt/By`; `dueDate`, `createdAt`, `closedAt/By` |
+| `taskMeta` | `alerts` | `keys` = Alert ที่สร้างงานแล้ว (กันซ้ำ — หายจากเกณฑ์แล้วจะถูกลบ) · `openCardId` = Alert Card ที่เปิดอยู่ |
+| `taskMeta` | `migrations` | `inactiveZeroStock` = ผลการตั้ง Inactive ครั้งเดียว (ยาคงเหลือ 0 ที่ไม่เคยรับ/จ่าย) `{ at, by, count, ids }` — มีแล้วหน้าคลังยาจะไม่ถามอีก |
+| `coordinations` | auto id | งานประสานงาน 1 กรณี `{ code, workstream, subType, subject, description, party, status: in_progress\|waiting\|completed, result, completedAt, completedBy, followups: [{ id, date, action, result, next, createdBy, createdAt, updatedBy, updatedAt }], createdBy, createdAt, updatedBy, updatedAt }` — Reminder และ Workload คำนวณจาก followups (ไม่เก็บแยก) · ลบ = ลบถาวร |
+| `coordinationCounter` | `YYMM` (พ.ศ.) | `{ n }` ลำดับ Coordination ID ต่อเดือน |
+| `referralExpenses` | id = `opdCardId` | Hospital Expense ย้อนหลังของ Referral เก่าที่ไม่มี Follow-up Card `{ opdCardId, empId, visitDate, location, amount, createdBy/At, updatedBy/At }` — ใส่/แก้/ลบที่ Dashboard › Hospital Expense › “ใส่ Expense ย้อนหลัง” · นับใน Hospital Expense ตามวันรับบริการ · ไม่นับในสถิติ Referral Follow-up · Referral ที่มี Card แล้วใส่ไม่ได้ (กันนับซ้ำ) |
 
-field ที่เพิ่มใน collection เดิม: `employees/{id}/opdCard.queueId` (optional — มีเฉพาะการรักษาที่มาจากคิว)
+field ที่เพิ่มใน collection เดิม: `medicine/{id}.minStock` (จุดสั่งซื้อขั้นต่ำที่ตั้งเอง · ROP = max(คำนวณ, minStock)), `medicine/{id}.active` (false = Inactive: ไม่แสดงในบันทึกการรักษา ไม่สร้าง Alert ไม่อยู่ในรอบตรวจ/จัดซื้อ · เปิด/ปิดที่หน้าคลังยา), `medicine/{id}.lots` `[{ id, lotNo, expiry, qty }]` (ยาเดิมที่ยังไม่มี lots = 1 Lot จาก qty/expiry เดิม · `qty`/`expiry` ยังเขียนเป็นยอดรวม/วันหมดอายุเร็วสุดให้หน้าเว็บเก่าใช้ได้ ถ้าหน้าเว็บเก่าเปลี่ยน `qty` ระบบปรับ Lot ให้ตรงอัตโนมัติ), `medicine/{id}/transactions` เพิ่ม `lotId`/`lotNo`/`expiry` และ type `adjust-in`/`adjust-out` (ปรับยอดจาก Lot/Quarterly Inspection), `employees/{id}/opdCard.queueId` (optional — มีเฉพาะการรักษาที่มาจากคิว), `employees/{id}/opdCard.referral` `{ hospital, referralDate, dueDate }` (มีเมื่อติ๊กส่งต่อ — ข้อมูลเก่าใช้ประเภทบริการ “ส่งต่อ/แนะนำ” แทน)
+
+วันหยุดนักขัตฤกษ์มาจากปฏิทินสาธารณะของ Google (`en.th#holiday@group.v.calendar.google.com`, ไฟล์ `.ics` ไม่ต้องใช้ API key, เฉพาะ event ที่เป็น *Public holiday*) — `scripts/fetch-holidays.mjs` แปลงเป็น `app/data/holidays.json` ตอน deploy (workflow รันทุกวันจันทร์ด้วย) เพราะเบราว์เซอร์ดึง `.ics` ของ Google ตรงไม่ได้ (CORS) · รันเองบนเครื่อง: `node scripts/fetch-holidays.mjs` · ถ้าโหลดไม่ได้หรือไม่มีข้อมูลของปีนั้น Due Date จะนับเฉพาะเสาร์-อาทิตย์และ Card ถูกทำเครื่องหมายไว้
 
 ### Security Rules
 
@@ -73,6 +85,12 @@ field ที่เพิ่มใน collection เดิม: `employees/{id}/op
 ```
 match /queue/{id}        { allow read, write: if request.auth != null; }
 match /queueCounter/{id} { allow read, write: if request.auth != null; }
+match /followups/{id}    { allow read, create, update: if request.auth != null; allow delete: if false; }
+match /tasks/{id}        { allow read, create, update: if request.auth != null; allow delete: if false; }
+match /taskMeta/{id}     { allow read, write: if request.auth != null; }
+match /coordinations/{id}       { allow read, write: if request.auth != null; }
+match /coordinationCounter/{id} { allow read, write: if request.auth != null; }
+match /referralExpenses/{id}    { allow read, write: if request.auth != null; }
 ```
 
 ถ้า rules ปัจจุบันเป็นแบบครอบทุก collection (`match /{document=**}`) ไม่ต้องแก้
@@ -110,3 +128,29 @@ query ที่ใช้มีแค่เงื่อนไขเท่าก�
 5. เปิด `https://<user>.github.io/<repo>/` แล้วทดสอบ login, ค้นหาพนักงาน, บันทึกการรักษา, รายงาน, คลังยา
 
 หมายเหตุ: GitHub Pages cache ไฟล์ประมาณ 10 นาที หลัง deploy ผู้ใช้อาจต้องรีเฟรช (Ctrl+F5) ถึงจะเห็นเวอร์ชันใหม่
+
+
+### Safety Stock / จุดสั่งซื้อ (js/core/safety-stock.js)
+
+คำนวณจากยาที่จ่ายให้ผู้ป่วย + จ่ายให้สาขาอื่น (transactions subType “Distribute to Other site”) ใน 52 สัปดาห์ล่าสุด (ไม่นับเบิกใช้ภายใน/ตัดหมดอายุ) · d = ใช้เฉลี่ย/สัปดาห์, σ = SD รายสัปดาห์
+
+- Safety Stock = 1.65 × σ × √2 (ระดับบริการ 95%, รอยา 2 สัปดาห์)
+- จุดสั่งซื้อ (ROP) = d × 2 + SS → คงเหลือ ≤ ROP = “ใกล้หมด” + Low Stock Alert (แทนเกณฑ์ LOW_STOCK = 25 เดิม)
+- เป้าหมายรอบจัดซื้อ = d × (8.7 + 2) + 1.65 × σ × √10.7 · จำนวนแนะนำ = เป้าหมาย − คงเหลือ (เติมให้ในรอบจัดซื้อ)
+- ค่าคงที่อยู่ใน config.js (SS_*)
+
+### Dashboard — Executive Summary (#/dashboard)
+อ่านอย่างเดียว · หน้าเดียวแนวนอน · ไฟล์: `js/views/dashboard.js` (หน้าจอ + Drawer + PDF), `js/core/dashboard-calc.js` (Business Rules), `js/data/dashboard-data.js` (โหลดข้อมูล)
+
+- **แหล่งข้อมูล** (แต่ละแหล่ง retry 3 ครั้ง · ล้มเหลว = แสดงข้อมูลล่าสุดพร้อม "Data Not Updated" + เวลา)
+  - Clinic Web App: `opdCard` + `employees` · Task Center: `followups`, `tasks`, `coordinations` — Refresh อัตโนมัติทุก `DASH_REFRESH_MIN` (5) นาที
+  - Google Sheets `CSAT_SHEET_ID` แท็บ `Daily_Summary` (ต้องแชร์ลิงก์ให้ดูได้) — ทุก `DASH_CSAT_REFRESH_MIN` (15) นาที · ใช้เฉพาะแถวที่มี Helper Column
+  - ผู้ใช้ทั่วไปเห็นเฉพาะ location ของตัวเอง (opdCard/followups) · Admin เห็นทุก location
+- **KPI**: Total Visits · Avg. Daily Visits = Visits ÷ วันเปิดบริการ (`CLINIC_OPEN_WEEKDAYS` ไม่นับวันหยุดนักขัตฤกษ์) · Accident = ประเภทบริการ "อุบัติเหตุ" · Emergency = ESI 1–2 · Referrals · Hospital Expense = เฉพาะ `expenseStatus = received` ตามวันส่งต่อ + Expense ย้อนหลังของ Referral เก่า (`referralExpenses`) ตามวันรับบริการ (ซ่อน/แสดงด้วยสวิตช์ จำค่าใน localStorage)
+- **เปรียบเทียบ**: ค่าเปลี่ยน + % · ฐานเป็น 0 = "N/A Zero Baseline" · ไม่มีข้อมูลงวดเทียบ = "No Comparison Data" · ค่าเริ่มต้น = เดือน/ไตรมาส/ปีก่อนหน้า หรือช่วงยาวเท่ากันก่อนหน้า
+- **Service Trend**: ≤31 วัน รายวัน · ≤90 วัน รายสัปดาห์ · >90 วัน รายเดือน · วันปิดที่ไม่มีผู้รับบริการไม่แสดง
+- **Operational Workload**: A. Referral Follow-up (Completed/Exception = ปิดในงวด, Open = ยังเปิด ณ วันสิ้นงวด; % ของ 3 กลุ่มรวม) · B. Other Activities = รอเชื่อมต่อแหล่งข้อมูลภายนอก · C. Medication: Inspection Completion = Quarterly + Alert ที่ครบกำหนดในงวดและปิดแล้ว ÷ ทั้งหมด; Stock/Expiry Discrepancy = รายการไม่ตรง ÷ รายการที่ตรวจ (ตามวันที่ตรวจ)
+- **Coordination**: Workload = เคสที่สร้างหรือมี Follow-up ในงวด · สถานะ ณ วันสิ้นงวด · Open = ยังไม่ปิด ณ วันสิ้นงวด
+- **Customer Satisfaction** (สูตรเดียวกับสรุปรายเดือนในชีต): Satisfaction = ค่าเฉลี่ยคะแนนรายวัน (วันที่มีผู้ตอบ) ÷ 5 × 100 · Response Rate = Σผู้ตอบ ÷ Σผู้รับบริการ · KPI เทียบเป้า `CSAT_KPI_TARGET` (95%)
+- **Export PDF**: A4 แนวนอน 1 หน้า (ตัวเลขรวมเท่านั้น ไม่มี CN/ชื่อ) พร้อม Exported by / เวลา / ช่วงเวลา / เวลาแหล่งข้อมูล
+- ตั้งค่าใน `js/config.js`: `ORG_NAME`, `CLINIC_OPEN_WEEKDAYS`, `CSAT_SHEET_ID`, `CSAT_SHEET_TAB`, `CSAT_KPI_TARGET`, `DASH_REFRESH_MIN`, `DASH_CSAT_REFRESH_MIN`

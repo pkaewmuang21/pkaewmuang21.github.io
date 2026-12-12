@@ -19,16 +19,33 @@ export function esiBadge(v, lg = false) {
   return html`<span class="esi esi-${e.n}${lg ? ' lg' : ''}"><b>${e.n}</b>${e.name}</span>`;
 }
 
-/* ประเภทบริการ — ข้อมูลเดิมมีทั้งข้อความไทยและ key อังกฤษ */
+/* ประเภทบริการ — ข้อมูลเดิมมีทั้งข้อความไทยและ key อังกฤษ
+ * em: กลุ่มอุบัติเหตุ/ฉุกเฉิน (นับรวมใน KPI) · ตัวเลือกที่แสดงในฟอร์มคือ SERVICES */
 export const SERVICES = [
   { value: 'ปรึกษาพยาบาล', key: 'consulted', ic: 'chat' },
   { value: 'สั่งจ่ายยาด้วยตนเอง', key: 'selfMedication', ic: 'pill' },
   { value: 'ใช้ห้องสังเกตอาการ', key: 'observeRoom', ic: 'bed' },
-  { value: 'อุบัติเหตุ/ฉุกเฉิน', key: 'emergency', ic: 'siren', em: true },
-  { value: 'ส่งต่อ/แนะนำ', key: 'refer', ic: 'external' },
+  { value: 'อุบัติเหตุ', key: 'accident', ic: 'bandage', em: true },
+  { value: 'ฉุกเฉิน', key: 'urgentCase', ic: 'siren', em: true },
 ];
+/* ค่าเดิม — ไม่แสดงเป็นตัวเลือก แต่ยังอ่าน/แสดง/นับในรายงานได้
+ * - "อุบัติเหตุ/ฉุกเฉิน" ก่อนแยกเป็น 2 ประเภท
+ * - "ส่งต่อ" / "ส่งต่อ/แนะนำ" ก่อนแยกการส่งต่อออกจากประเภทบริการ (ตอนนี้ส่งต่อ = opdCard.referral) */
+const LEGACY_SERVICES = [
+  { value: 'อุบัติเหตุ/ฉุกเฉิน', key: 'emergency', ic: 'siren', em: true, legacy: true },
+  { value: 'ส่งต่อ', key: 'refer', ic: 'ambulance', aliases: ['ส่งต่อ/แนะนำ'], legacy: true },
+];
+/** การรักษานี้ส่งต่อโรงพยาบาลหรือไม่ (ข้อมูลใหม่: referral · ข้อมูลเก่า: ประเภทบริการ "ส่งต่อ/แนะนำ") */
+export const isReferral = (card) => !!card?.referral || serviceOf(card?.serviceType)?.key === 'refer';
+/** ป้าย "ส่งต่อ · โรงพยาบาล" — เฉพาะข้อมูลใหม่ (ข้อมูลเก่าแสดงผ่านป้ายประเภทบริการอยู่แล้ว) */
+export function referTag(card) {
+  if (!card?.referral) return '';
+  return html`<span class="svc ref">${icon('ambulance')}ส่งต่อ · ${card.referral.hospital || '-'}</span>`;
+}
+/** ประเภทบริการที่เลือกให้อัตโนมัติเมื่อ ESI 1–2 */
+export const ESI_AUTO_SERVICE = 'ฉุกเฉิน';
 export function serviceOf(v) {
-  return SERVICES.find((s) => s.value === v || s.key === v) || null;
+  return [...SERVICES, ...LEGACY_SERVICES].find((s) => s.value === v || s.key === v || s.aliases?.includes(v)) || null;
 }
 export function serviceTag(v) {
   const s = serviceOf(v);

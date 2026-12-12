@@ -6,13 +6,17 @@ import { go, href } from '../core/router.js';
 import { MODE } from '../config.js';
 import * as api from '../data/api.js';
 import { startQueueStore, onQueue, queueState, summary } from '../core/queue-store.js';
+import { startTaskStore, onTasks, pendingCount, coordCount } from '../core/task-store.js';
 
 export const NAV = [
+  { name: 'dashboard', label: 'Dashboard', ic: 'grid' },
+  { name: 'tasks', label: 'Task Center', ic: 'clipboardCheck' },
   { name: 'queue', label: 'คิวรอตรวจ', ic: 'queue' },
   { name: 'patients', label: 'ค้นหาพนักงาน', ic: 'search' },
   { name: 'opd', label: 'บันทึกการรักษา', ic: 'clipboard' },
   { name: 'reports', label: 'รายงาน', ic: 'chart' },
   { name: 'inventory', label: 'คลังยา', ic: 'pill' },
+  { name: 'coordination', label: 'Coordination Management', ic: 'chat' },
 ];
 
 export function renderShell(root) {
@@ -21,7 +25,7 @@ export function renderShell(root) {
     <div class="app">
       <nav class="side" aria-label="เมนูหลัก">
         <div class="brand"><span class="logo">${icon('medBag')}</span><span class="txt"><b>First Aid</b><small>ห้องพยาบาล</small></span></div>
-        ${NAV.map((n) => html`<a class="nav" data-nav="${n.name}" href="${href(n.name)}">${icon(n.ic)}<span>${n.label}</span>${n.name === 'queue' ? html`<span class="count" data-qcount></span>` : ''}</a>`)}
+        ${NAV.map((n) => html`<a class="nav" data-nav="${n.name}" href="${href(n.name)}">${icon(n.ic)}<span>${n.label}</span>${n.name === 'queue' ? html`<span class="count" data-qcount></span>` : n.name === 'tasks' ? html`<span class="count" data-tcount></span>` : n.name === 'coordination' ? html`<span class="count" data-ccount></span>` : ''}</a>`)}
         <div class="side-foot">
           <div><span>ค้นหา CN</span><span class="kbd">/</span></div>
         </div>
@@ -54,6 +58,12 @@ export function renderShell(root) {
     qbadge.innerHTML = String(html`<b>${s.waiting}</b>รอตรวจ`);
   };
   onQueue(paintQueue);
+
+  // Task Center: จำนวน Follow-up Card ที่ยังไม่ปิด
+  startTaskStore();
+  const tcount = $('[data-tcount]', root);
+  const ccount = $('[data-ccount]', root);
+  onTasks(() => { tcount.textContent = pendingCount() || ''; ccount.textContent = coordCount() || ''; });
 
   // นาฬิกา
   const clock = $('[data-clock] span', root);

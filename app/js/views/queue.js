@@ -150,7 +150,7 @@ function patientCells(q) {
 function statusCell(q) {
   const closed = { done: ['ok', 'checkCircle', 'เสร็จสิ้น'], referred: ['info', 'external', 'ส่งต่อ'], cancelled: ['bare', 'ban', 'ยกเลิก'] }[q.status];
   if (closed) {
-    const sub = q.status === 'cancelled' ? `${q.cancelReason || ''} · ${time(q.closedAt)}` : `ปิด ${time(q.closedAt)} · ${q.closedBy || '-'}`;
+    const sub = q.status === 'cancelled' ? `${q.cancelReason || ''} · ${time(q.closedAt)}` : `${q.walkIn ? 'ไม่ผ่านคิว · ' : ''}ปิด ${time(q.closedAt)} · ${q.closedBy || '-'}`;
     return html`<span class="pill ${closed[0]}">${icon(closed[1])}${q.status === 'cancelled' ? html`<span class="strike">${closed[2]}</span>` : closed[2]}</span><div class="wait-sub num">${sub}</div>`;
   }
   if (q.status === 'in_progress') return html`<span class="pill navy">${icon('stethoscope')}กำลังตรวจ</span><div class="wait-sub num">${q.assignedTo || '-'} · เริ่ม ${time(q.startedAt)}</div>`;
@@ -332,7 +332,7 @@ function kcard(q) {
       : q.status === 'observe' ? html`<button type="button" class="btn" data-act="continue" style="width:100%">ประเมินซ้ำ</button>`
         : html`<button type="button" class="btn ghost sm" data-act="profile" style="align-self:flex-start">ดูบันทึก</button>`;
   return html`<article class="kcard" data-id="${q.id}">
-    <div class="krow">${e ? html`<span class="esi esi-${e.n}"><b>${e.n}</b>${e.name}</span>` : ''}<span class="muted num small">#${q.no}</span></div>
+    <div class="krow">${e ? html`<span class="esi esi-${e.n}"><b>${e.n}</b>${e.name}</span>` : ''}<span class="muted num small">${q.walkIn ? 'ไม่ผ่านคิว · ' : ''}#${q.no}</span></div>
     <div><div class="cn">${p?.cn || '…'} <span class="dept" style="font-weight:400">· ${p?.department || ''}</span></div><div style="font-size:13.5px;color:var(--ink-2)">${q.chiefComplaint || '-'}</div></div>
     <div class="krow">
       ${al.state === 'has' ? html`<span class="pill danger">${icon('alert')}แพ้${al.items.map((x) => x.replace(/^แพ้/, '')).join(', ')}</span>` : al.state === 'none' ? html`<span class="pill bare">${icon('check')}ไม่แพ้ยา</span>` : html`<span class="pill caution">${icon('alertCircle')}ยังไม่ระบุ</span>`}

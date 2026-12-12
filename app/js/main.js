@@ -9,14 +9,19 @@ import patients from './views/patients.js';
 import opd from './views/opd.js';
 import reports from './views/reports.js';
 import inventory from './views/inventory.js';
+import tasks, { coordinationView } from './views/tasks.js';
+import dashboard from './views/dashboard.js';
 
 const root = document.getElementById('root');
 
+defineRoute('tasks', tasks);
 defineRoute('queue', queue);
 defineRoute('patients', patients);
 defineRoute('opd', opd);
 defineRoute('reports', reports);
 defineRoute('inventory', inventory);
+defineRoute('coordination', coordinationView);
+defineRoute('dashboard', dashboard);
 
 function renderLogin(message = '') {
   root.innerHTML = String(html`
@@ -52,7 +57,7 @@ async function boot() {
       started = true;
       const view = renderShell(root);
       onRoute(setActiveNav);
-      startRouter('queue', view);
+      startRouter('tasks', view);
     } else if (state === 'denied') {
       started = false;
       renderLogin('บัญชีนี้ไม่ได้รับสิทธิ์ใช้งานระบบ');

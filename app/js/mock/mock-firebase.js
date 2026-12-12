@@ -353,7 +353,12 @@
     const medByName = {};
     MEDICINES.forEach(([name, type, unit, qty, exp, usage], i) => {
         const id = 'med' + String(i + 1).padStart(3, '0');
-        const data = { name, type, unit, qty, expiry: ymd(daysFromToday(exp)), usage, updateDate: Timestamp.fromDate(daysFromToday(-randInt(1, 20))), createdBy: MOCK_USER.displayName };
+        // Lot: ส่วนใหญ่ 1 Lot · ทุก 3 รายการมี 2 Lot (Lot ใหม่หมดอายุช้ากว่า) · ยาที่หมดอายุแล้วมี Lot ใหม่ที่ยังใช้ได้
+        const lotNo = (k) => `${'ABCDEFGH'[(i + k) % 8]}${String(2400 + i * 7 + k * 31)}`;
+        let lots = [{ id: `L${i}a`, lotNo: lotNo(0), expiry: ymd(daysFromToday(exp)), qty }];
+        if (exp < 0) lots = [{ id: `L${i}a`, lotNo: lotNo(0), expiry: ymd(daysFromToday(exp)), qty: 12 }, { id: `L${i}b`, lotNo: lotNo(1), expiry: ymd(daysFromToday(exp + 400)), qty: qty - 12 }];
+        else if (i % 3 === 0 && qty > 20) { const a = Math.round(qty * 0.35); lots = [{ id: `L${i}a`, lotNo: lotNo(0), expiry: ymd(daysFromToday(exp)), qty: a }, { id: `L${i}b`, lotNo: lotNo(1), expiry: ymd(daysFromToday(exp + 240)), qty: qty - a }]; }
+        const data = { name, type, unit, qty, expiry: lots[0].expiry, lots, usage, updateDate: Timestamp.fromDate(daysFromToday(-randInt(1, 20))), createdBy: MOCK_USER.displayName };
         put(`medicine/${id}`, data);
         medByName[name] = data;
         // ประวัติการรับยาเข้าคลัง / จ่ายออก
@@ -412,8 +417,10 @@
         consult: 'ปรึกษาพยาบาล',
         self: 'สั่งจ่ายยาด้วยตนเอง',
         observe: 'ใช้ห้องสังเกตอาการ',
-        emergency: 'อุบัติเหตุ/ฉุกเฉิน',
-        refer: 'ส่งต่อ/แนะนำ'
+        accident: 'อุบัติเหตุ',
+        urgent: 'ฉุกเฉิน',
+        emergency: 'อุบัติเหตุ/ฉุกเฉิน', // ค่าเดิมก่อนแยกประเภท
+        refer: 'ส่งต่อ/แนะนำ' // ค่าเดิมก่อนแยกการส่งต่อออกจากประเภทบริการ
     };
     const diag = (code) => ICD10.find(x => x[0] === code)[1];
     // [icd, chiefComplaint, PI&PE, advice, service, esiIndex, medicines[[name, qty, note]], weight]
@@ -427,15 +434,16 @@
         ['N94.6', 'ปวดท้องประจำเดือน', 'ปวดบีบบริเวณท้องน้อย', 'ประคบอุ่นบริเวณท้องน้อย', 'self', 4, [['Mefenamic acid 250 mg', 6, '']], 3],
         ['M54.5', 'ปวดหลังส่วนล่างหลังยกของ', 'กดเจ็บกล้ามเนื้อหลังส่วนล่าง SLR negative', 'หลีกเลี่ยงการยกของหนัก ประคบอุ่น', 'self', 4, [['Ibuprofen 400 mg', 6, ''], ['Counterpain Cream', 1, '']], 4],
         ['M79.1', 'ปวดเมื่อยกล้ามเนื้อไหล่', 'กดเจ็บกล้ามเนื้อบ่า', 'ยืดเหยียดกล้ามเนื้อระหว่างทำงาน', 'consult', 5, [['Counterpain Cream', 1, '']], 3],
-        ['S93.4', 'ข้อเท้าพลิกขณะเดินลงบันได', 'ข้อเท้าซ้ายบวมเล็กน้อย เดินลงน้ำหนักได้', 'ประคบเย็น 24-48 ชม. ยกขาสูง', 'emergency', 3, [['Elastic Bandage 3"', 1, ''], ['Paracetamol 500 mg', 6, '']], 2],
-        ['T14.0', 'แผลถลอกที่แขนจากการทำงาน', 'แผลถลอกขนาด 2x3 cm ไม่มีสิ่งแปลกปลอม', 'ระวังแผลโดนน้ำ ทำแผลวันละ 1 ครั้ง', 'emergency', 4, [['Povidone-iodine 10%', 1, ''], ['Alcohol 70%', 1, '']], 3],
-        ['T14.1', 'ถูกของมีคมบาดนิ้วมือ', 'แผลยาว 1 cm ขอบเรียบ เลือดหยุดแล้ว', 'ทำแผลทุกวัน หากบวมแดงให้กลับมาพบพยาบาล', 'emergency', 3, [['Povidone-iodine 10%', 1, '']], 2],
+        ['S93.4', 'ข้อเท้าพลิกขณะเดินลงบันได', 'ข้อเท้าซ้ายบวมเล็กน้อย เดินลงน้ำหนักได้', 'ประคบเย็น 24-48 ชม. ยกขาสูง', 'accident', 3, [['Elastic Bandage 3"', 1, ''], ['Paracetamol 500 mg', 6, '']], 2],
+        ['T14.0', 'แผลถลอกที่แขนจากการทำงาน', 'แผลถลอกขนาด 2x3 cm ไม่มีสิ่งแปลกปลอม', 'ระวังแผลโดนน้ำ ทำแผลวันละ 1 ครั้ง', 'accident', 4, [['Povidone-iodine 10%', 1, ''], ['Alcohol 70%', 1, '']], 3],
+        ['T14.1', 'ถูกของมีคมบาดนิ้วมือ', 'แผลยาว 1 cm ขอบเรียบ เลือดหยุดแล้ว', 'ทำแผลทุกวัน หากบวมแดงให้กลับมาพบพยาบาล', 'accident', 3, [['Povidone-iodine 10%', 1, '']], 2],
         ['R42', 'เวียนศีรษะ บ้านหมุน', 'BP ปกติ ไม่มีอาการอ่อนแรง', 'นอนพักในห้องสังเกตอาการ 30 นาที', 'observe', 3, [['Dimenhydrinate 50 mg', 2, '']], 2],
         ['E16.2', 'ใจสั่น เหงื่อออก หน้ามืด', 'DTX 62 mg/dL หลังให้น้ำหวาน DTX 98 mg/dL', 'รับประทานอาหารให้ตรงเวลา', 'observe', 2, [['Ammonia Inhalant', 1, '']], 1],
         ['H10.9', 'ตาแดง เคืองตา', 'Conjunctiva injected ไม่มีขี้ตามาก', 'งดขยี้ตา ล้างมือบ่อยๆ', 'self', 4, [['Chloramphenicol Eye Drop', 1, '']], 2],
         ['L50.9', 'ผื่นคันตามตัว', 'ผื่นนูนแดงบริเวณแขน ไม่มีหายใจลำบาก', 'หลีกเลี่ยงสิ่งกระตุ้น', 'self', 4, [['Loratadine 10 mg', 5, ''], ['Calamine Lotion', 1, '']], 2],
         ['I10', 'ขอวัดความดัน ปวดตึงต้นคอ', 'BP 152/96 ซ้ำ 148/94', 'ลดอาหารเค็ม แนะนำพบแพทย์เพื่อติดตามความดัน', 'refer', 3, [], 2],
         ['J45.9', 'หายใจมีเสียงวี้ด เหนื่อย', 'Wheezing both lungs SpO2 94%', 'ส่งต่อโรงพยาบาลเพื่อพ่นยา', 'refer', 2, [['Salbutamol Inhaler', 1, '']], 1],
+        ['T78.4', 'ผื่นลมพิษทั้งตัว หน้าบวม แน่นหน้าอก', 'Urticaria ทั่วตัว ริมฝีปากบวม BP 100/60 SpO2 95%', 'สังเกตอาการต่อ หากหายใจลำบากให้ส่งต่อทันที', 'urgent', 2, [['Chlorpheniramine 4 mg', 2, '']], 1],
         ['G43.9', 'ปวดศีรษะข้างเดียว ตาพร่า', 'ไม่มีอาการทางระบบประสาทอื่น', 'พักในที่มืดและเงียบ', 'observe', 3, [['Naproxen 250 mg', 4, '']], 1],
         ['R50.9', 'มีไข้ ครั่นเนื้อครั่นตัว', 'T 38.2 คอไม่แดง', 'เช็ดตัวลดไข้ ดื่มน้ำมากๆ', 'consult', 4, [['Paracetamol 500 mg', 10, '']], 3]
     ];
@@ -451,6 +459,7 @@
     const NURSES = [MOCK_USER.displayName, 'พยาบาล สมใจ', 'พยาบาล วิภา'];
 
     let opdNo = 0;
+    const addWdV = (from, n) => { const x = new Date(from); while (n > 0) { x.setDate(x.getDate() + 1); if (x.getDay() % 6) n--; } return x; };
     const addVisit = (empId, daysAgo) => {
         const [icd, cc, pe, advice, svc, esiIdx, meds] = pick(weighted);
         const d = daysFromToday(-daysAgo);
@@ -466,7 +475,10 @@
             physicalExamination: pe,
             diagnosis: diag(icd),
             advice,
-            serviceType: SERVICE[svc],
+            // ส่งต่อ: ข้อมูลเก่า (>60 วัน) เก็บเป็นประเภทบริการ "ส่งต่อ/แนะนำ" · ข้อมูลใหม่ = ประเภทบริการจริง + referral
+            ...(svc === 'refer' && daysAgo <= 60
+                ? { serviceType: SERVICE[esiIdx <= 2 ? 'urgent' : 'consult'], referral: { hospital: pick(['รพ.ชลบุรี', 'รพ.สมิติเวช ศรีราชา', 'รพ.กรุงเทพพัทยา']), referralDate: ymd(d), dueDate: ymd(addWdV(d, 3)) } }
+                : { serviceType: SERVICE[svc] }),
             medicines: meds.map(([name, quantity, note]) => ({
                 name, type: medByName[name].type, quantity, unit: medByName[name].unit, note: note || (medByName[name].usage[0] || '')
             })),
@@ -520,6 +532,11 @@
     // คิวค้างจากเมื่อวาน (ยังไม่ปิด) 2 คิว + คิวที่ปิดแล้ว 1 คิว (ต้องไม่ถูกนับเป็นคิวค้าง)
     const yday = new Date(); yday.setDate(yday.getDate() - 1);
     const ydayStr = ymd(yday);
+    // ยาที่คงเหลือ 0 และไม่เคยรับ/จ่ายเลย (ใช้ทดสอบการตั้ง Inactive ครั้งเดียวที่หน้าคลังยา)
+    [['Atropine 0.6 mg', 'Emergency Medications', 'หลอด'], ['Hista-Oph Eye Drop 5 ml', 'Eye Medications', 'ขวด'], ['Cotton stick 15 cm', 'Other', 'ห่อ']].forEach(([name, type, unit], k) => {
+        put(`medicine/medz${k + 1}`, { name, type, unit, qty: 0, expiry: ymd(daysFromToday(400)), usage: [], updateDate: Timestamp.fromDate(daysFromToday(-200)), createdBy: MOCK_USER.displayName });
+    });
+
     const yAt = (h, m) => { const d = new Date(yday); d.setHours(h, m, 0, 0); return Timestamp.fromDate(d); };
     [[21, 2, 'waiting', 4, 'ปวดศีรษะ', yAt(16, 40)], [22, 4, 'in_progress', 3, 'แผลถลอกที่เข่า', yAt(17, 5)], [20, 6, 'done', 4, 'ไอ', yAt(15, 10)]]
         .forEach(([no, ei, status, esi, cc, at]) => put(`queue/y${no}`, {
@@ -528,6 +545,83 @@
             ...(status !== 'waiting' ? { startedAt: at, assignedTo: NURSES[1] } : {}),
             ...(status === 'done' ? { closedAt: at, closedBy: NURSES[1] } : {}),
         }));
+
+    // ----- followups (Referral Follow-up Card ใน Task Center) -----
+    const addWd = (d, n) => { const x = new Date(d); while (n > 0) { x.setDate(x.getDate() + 1); if (x.getDay() % 6 !== 0) n--; } return x; };
+    // [empIdx, hospital, referDaysAgo, status, diagnosis, diagnosisNA, expense, expenseStatus, notAttended, closedDaysAgo]
+    [
+        [2, 'รพ.ชลบุรี', 8, 'pending', '', false, null, 'pending', false],
+        [4, 'รพ.บ้านบึง', 3, 'pending', 'Acute appendicitis — post appendectomy', false, 38450, 'received', false],
+        [6, 'รพ.ศรีราชา', 3, 'pending', 'Fracture of distal radius, left', false, null, 'pending', false],
+        [8, 'รพ.ชลบุรี', 1, 'pending', '', true, 2180, 'received', false],
+        [10, 'รพ.บ้านบึง', 0, 'pending', '', false, null, 'pending', false],
+        [12, 'รพ.ศรีราชา', 9, 'exception', '', false, null, 'pending', true, 1],
+        [14, 'รพ.ชลบุรี', 10, 'completed', 'Renal calculus, left', false, 1250, 'received', false, 2],
+        [16, 'รพ.บ้านบึง', 12, 'exception', 'Cellulitis of right leg', false, null, 'pending', false, 4],
+    ].forEach(([ei, hospital, ago, status, diagnosis, diagnosisNA, expense, expenseStatus, notAttended, closedAgo], i) => {
+        const rd = daysFromToday(-ago); rd.setHours(10, 15, 0, 0);
+        const by = pick(NURSES);
+        put(`followups/mockfu${i + 1}`, {
+            type: 'referral', opdCardId: `mockfu${i + 1}`, empId: employees[ei], hospital,
+            referralDate: ymd(rd), dueDate: ymd(addWd(rd, 3)), dueCalendarOk: true, visitDate: `${ymd(rd)}T10:15`,
+            location: QLOC, status, diagnosis, diagnosisNA, expense, expenseStatus, notAttended,
+            createdAt: Timestamp.fromDate(rd), createdBy: by, updatedAt: Timestamp.fromDate(rd),
+            ...(status !== 'pending' ? { closedAt: Timestamp.fromDate(daysFromToday(-closedAgo)), closedBy: by } : {}),
+        });
+    });
+
+    // ----- งานยา (Task 2): Quarterly ที่ยังตรวจไม่ครบ + รอบจัดซื้อที่เปิดอยู่/ปิดแล้ว (Alert สร้างเองตอนเปิดแอปจาก Lot จริง) -----
+    const medIds = MEDICINES.map((_, i) => 'med' + String(i + 1).padStart(3, '0'));
+    const medDoc = (id) => store.get('medicine/' + id);
+    const q3At = Timestamp.fromDate(new Date(2026, 8, 23, 8, 30));
+    put('tasks/quarterly_2026-Q3', {
+        type: 'quarterly', period: '2026-Q3', startDate: '2026-09-23', dueDate: '2026-09-30', status: 'pending', createdAt: q3At, createdBy: 'ระบบ (อัตโนมัติ)',
+        items: medIds.map((id, k) => {
+            const m = medDoc(id);
+            const it = { medId: id, name: m.name, unit: m.unit, medType: m.type, stock: null, expiry: null, skipped: false };
+            const at = new Date(2026, 8, 24 + (k % 5), 10, 0).toISOString();
+            if (k < 10) {
+                const diff = k === 3 ? -2 : 0;
+                it.stock = { at, by: NURSES[k % NURSES.length], found: [], discrepancy: !!diff, lots: m.lots.map((l) => ({ lotId: l.id, lotNo: l.lotNo, expiry: l.expiry, sys: l.qty - diff, actual: l.qty, diff })) };
+            }
+            if (k < 8) {
+                const ch = k === 5;
+                it.expiry = { at, by: NURSES[k % NURSES.length], discrepancy: ch, lots: m.lots.map((l) => ({ lotId: l.id, lotNo: l.lotNo, sys: ch ? ymd(new Date(new Date(l.expiry).getTime() - 30 * 864e5)) : l.expiry, actual: l.expiry, changed: ch })) };
+            }
+            return it;
+        }),
+    });
+    put('tasks/procurement_2026-11', {
+        type: 'procurement', period: '2026-11', startDate: '2026-11-01', dueDate: '2026-11-30', status: 'pending', sent: false,
+        createdAt: Timestamp.fromDate(new Date(2026, 10, 1, 8, 0)), createdBy: 'ระบบ (อัตโนมัติ)',
+        items: [{ id: 'm_med005', medId: 'med005', name: medDoc('med005').name, unit: medDoc('med005').unit, qty: 200, note: '', reasons: [], source: 'manual', alertKeys: [] }],
+    });
+    put('tasks/procurement_2026-09', {
+        type: 'procurement', period: '2026-09', startDate: '2026-09-01', dueDate: '2026-09-30', status: 'completed', sent: true,
+        createdAt: Timestamp.fromDate(new Date(2026, 8, 1, 8, 0)), createdBy: 'ระบบ (อัตโนมัติ)',
+        sentAt: Timestamp.fromDate(new Date(2026, 8, 18, 14, 20)), sentBy: NURSES[0], closedAt: Timestamp.fromDate(new Date(2026, 8, 18, 14, 20)), closedBy: NURSES[0],
+        items: [medIds[2], medIds[9]].map((id) => ({ id: 'm_' + id, medId: id, name: medDoc(id).name, unit: medDoc(id).unit, qty: 100, note: '', reasons: [], source: 'manual', alertKeys: [] })),
+    });
+
+    // ----- coordinations (Task 3: งานประสานงาน) -----
+    {
+        const T = (d, h = 9, m = 0) => Timestamp.fromDate(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m));
+        const D = (n) => daysFromToday(n);
+        const fu = (k, n, action, result, next = '', by = NURSES[0]) => ({ id: 'f' + k, date: ymd(D(n)), action, result, next: next === '' ? '' : ymd(D(next)), createdBy: by, createdAt: T(D(n), 10), updatedBy: by, updatedAt: T(D(n), 10) });
+        const co = (id, code, d) => put('coordinations/' + id, { code, subType: '', result: '', completedAt: null, completedBy: '', createdBy: NURSES[0], updatedBy: NURSES[0], ...d });
+        put('coordinationCounter/6909', { n: 1 }); put('coordinationCounter/6910', { n: 1 }); put('coordinationCounter/6911', { n: 2 }); put('coordinationCounter/6912', { n: 1 });
+        co('mockco1', 'CO-6910-001', { workstream: 'equipment', subType: 'Equipment Calibration', subject: 'สอบเทียบเครื่องวัดความดัน 3 เครื่อง', description: 'ครบรอบสอบเทียบประจำปี เครื่อง Omron HEM-7120 ×3', party: 'บริษัท เมดิคอล แคลิเบรชั่น', status: 'waiting', createdAt: T(D(-55)), updatedAt: T(D(-6)),
+            followups: [fu(1, -50, 'โทรนัดช่างเข้ารับเครื่อง', 'นัดรับเครื่องสัปดาห์หน้า'), fu(2, -36, 'ส่งเครื่องให้ช่าง 3 เครื่อง', 'ได้รับใบรับเครื่องแล้ว รอผลประมาณ 4 สัปดาห์', -8), fu(3, -6, 'โทรติดตามผลสอบเทียบ', 'ผ่าน 2 เครื่อง อีก 1 เครื่องรอเปลี่ยนอะไหล่', -1)] });
+        co('mockco2', 'CO-6911-001', { workstream: 'hospital', subType: 'ประสานงานกับแผนก Biomedical Engineering', subject: 'ขอยืมเครื่อง Suction สำรองระหว่างซ่อม', description: 'เครื่อง Suction ห้องพยาบาลเสีย ขอยืมเครื่องสำรองจาก Biomed', party: 'รพ.บ้านบึง — Biomedical Engineering', status: 'in_progress', createdAt: T(D(-20)), updatedAt: T(D(-3)),
+            followups: [fu(4, -20, 'ส่งอีเมลขอยืมเครื่อง', 'Biomed รับเรื่อง ตรวจสอบเครื่องว่าง'), fu(5, -3, 'โทรสอบถามความคืบหน้า', 'มีเครื่องว่าง 1 เครื่อง ให้ไปรับวันที่นัด', 4)] });
+        co('mockco3', 'CO-6912-001', { workstream: 'internal', subType: 'ประสานงานกับฝ่าย HR', subject: 'ขอรายชื่อพนักงานใหม่เพื่อตรวจสุขภาพก่อนเริ่มงาน', description: 'ต้องการรายชื่อและวันเริ่มงานของพนักงานใหม่ ม.ค. 2570', party: 'ฝ่ายทรัพยากรบุคคล', status: 'in_progress', createdAt: T(D(-2), 13), updatedAt: T(D(-2), 13), followups: [] });
+        co('mockco4', 'CO-6911-002', { workstream: 'hospital', subType: 'ติดตามและแก้ไขปัญหา/ข้อร้องเรียน', subject: 'ข้อร้องเรียนการรอคิวนาน รพ.ศรีราชา', description: 'พนักงานแจ้งรอคิวห้องฉุกเฉินนานเกิน 2 ชม.', party: 'รพ.ศรีราชา — ฝ่ายลูกค้าสัมพันธ์', status: 'completed', createdAt: T(D(-40)), updatedAt: T(D(-25)),
+            result: 'รพ.ชี้แจงสาเหตุและเพิ่มช่องทาง Fast track สำหรับพนักงานบริษัท', completedAt: T(D(-25), 15), completedBy: NURSES[0],
+            followups: [fu(6, -40, 'ส่งหนังสือแจ้งข้อร้องเรียน', 'รพ.รับเรื่อง'), fu(7, -25, 'ประชุมร่วมกับฝ่ายลูกค้าสัมพันธ์', 'ได้ข้อสรุปเพิ่ม Fast track', -18)] });
+        co('mockco5', 'CO-6909-001', { workstream: 'equipment', subType: 'Equipment Repair & Maintenance', subject: 'ซ่อมเตียงตรวจ ล้อชำรุด', description: 'ล้อเตียงตรวจหัก 1 ล้อ', party: 'ฝ่ายอาคารสถานที่', status: 'completed', createdAt: T(D(-95)), updatedAt: T(D(-60)),
+            result: 'เปลี่ยนล้อใหม่ ใช้งานได้ปกติ', completedAt: T(D(-60), 11), completedBy: NURSES[0],
+            followups: [fu(8, -95, 'แจ้งซ่อมผ่านระบบ', 'รับเรื่อง'), fu(9, -62, 'ติดตามช่าง', 'ช่างเข้าซ่อมแล้ว')] });
+    }
 
     console.info('%c[MOCK] ใช้ข้อมูลจำลอง — ไม่มีการเชื่อมต่อฐานข้อมูลจริง', 'color:#00A3B8;font-weight:bold',
         { employees: employees.length, opdCards: [...store.keys()].filter(p => p.includes('/opdCard/')).length, medicines: MEDICINES.length });

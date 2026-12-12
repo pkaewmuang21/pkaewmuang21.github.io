@@ -2,12 +2,14 @@
 import { html, raw, icon, $, $$, emptyState, skelLines, toast, busy, confirmDialog } from '../core/ui.js';
 import { session } from '../core/session.js';
 import { go, href } from '../core/router.js';
-import { dateShort, time, ageYears, phone, ymdhm, toDate } from '../core/format.js';
-import { ESI, SERVICES, esiOf, esiBadge, serviceOf, safetyState } from '../core/codes.js';
+import { dateShort, dateChip, time, ageYears, phone, ymdhm, toDate } from '../core/format.js';
+import { ESI, SERVICES, ESI_AUTO_SERVICE, esiOf, esiBadge, serviceOf, safetyState } from '../core/codes.js';
 import { queueState } from '../core/queue-store.js';
 import { VITALS, PAIN_TEXT, allergyHit, medStatus } from '../core/clinical.js';
-import { MODE } from '../config.js';
+import { MODE, FOLLOWUP_WORKING_DAYS } from '../config.js';
+import { addWorkingDays } from '../core/holidays.js';
 import * as api from '../data/api.js';
+import { refreshMedTasks } from '../data/med-tasks.js';
 
 const ADVICE_CHIPS = ['หากอาการไม่ดีขึ้นใน 3 วันให้พบแพทย์', 'พักผ่อนให้เพียงพอ', 'ดื่มน้ำมากๆ', 'รับประทานยาตามฉลาก'];
 const DRAFT_MAX_AGE = 12 * 3600 * 1000;
@@ -79,7 +81,7 @@ async function mountPicker() {
  * ฟอร์มบันทึกการรักษา
  * ==================================================================== */
 const blankForm = () => ({
-  visitDate: ymdhm(new Date()), esi: 0, service: '',
+  visitDate: ymdhm(new Date()), esi: 0, service: '', svcAuto: false, refer: false, referHospital: '',
   temperature: '', pulse: '', respiration: '', bloodPressure: '', oxygenSaturation: '', painScore: '',
   chiefComplaint: '', physicalExamination: '', dx: null, advice: '',
 });
@@ -111,6 +113,7 @@ async function mountForm(empId, queueId = '') {
     const q = st.queue;
     st.f.chiefComplaint = q.chiefComplaint || '';
     st.f.esi = Number(q.esi) || 0;
+    applyEsiAuto();
     const arr = toDate(q.arrivedAt);
     if (arr) st.f.visitDate = ymdhm(arr);
     st.prefilled = true;
@@ -126,6 +129,10 @@ function loadDraft() {
     const d = JSON.parse(localStorage.getItem(draftKey()) || 'null');
     if (!d || Date.now() - d.at > DRAFT_MAX_AGE) { localStorage.removeItem(draftKey()); return false; }
     st.f = { ...blankForm(), ...d.f };
+    // ร่างเก่าที่ยังใช้ "อุบัติเหตุ/ฉุกเฉิน" (ก่อนแยกประเภท) — ให้เลือกใหม่
+    // ร่างที่เลือก "ส่งต่อ" เป็นประเภทบริการ (ก่อนแยกการส่งต่อ) → ติ๊กส่งต่อแทน แล้วให้เลือกประเภทบริการใหม่
+    if (serviceOf(st.f.service)?.key === 'refer') st.f.refer = true;
+    if (serviceOf(st.f.service)?.legacy) { st.f.service = ''; st.f.svcAuto = false; }
     st.items = d.items || [];
     st.draftAt = new Date(d.at);
     return true;
@@ -139,7 +146,7 @@ function saveDraft() {
   draftPending = () => {
     draftPending = null;
     const f = st.f;
-    const empty = !f.esi && !f.service && !f.chiefComplaint && !f.physicalExamination && !f.dx && !f.advice && !st.items.length && !VITALS.some((v) => f[v.key]) && f.painScore === '';
+    const empty = !f.esi && !f.service && !f.refer && !f.chiefComplaint && !f.physicalExamination && !f.dx && !f.advice && !st.items.length && !VITALS.some((v) => f[v.key]) && f.painScore === '';
     try {
       if (empty) { localStorage.removeItem(draftKey()); st.draftAt = null; }
       else { st.draftAt = new Date(); localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), f, items: st.items })); }
@@ -185,7 +192,7 @@ function renderForm() {
             <span class="spacer"></span>
             <button type="button" class="btn ghost" data-reset>ล้างฟอร์ม</button>
             ${st.queue ? html`<a class="btn ghost" href="${href('queue')}">กลับไปคิว</a>${st.queue.status !== 'observe' ? html`<button type="button" class="btn" data-observe>${icon('bed')}ย้ายไปห้องสังเกตอาการ</button>` : ''}` : ''}
-            <button type="button" class="btn primary" data-save>${icon('check')}${st.queue ? 'บันทึกและปิดคิว' : 'บันทึกการรักษา'}<span class="kbd">Ctrl S</span></button>
+            <button type="button" class="btn primary" data-save></button>
           </div>
         </form>
       </div>
@@ -213,7 +220,17 @@ function sec1() {
         <div class="svc-pick" role="radiogroup" aria-label="ประเภทบริการ" data-svc>
           ${SERVICES.map((s) => html`<button type="button" class="svc-opt${s.em ? ' em' : ''}" data-v="${s.value}">${icon(s.ic)}${s.value}</button>`)}
         </div>
+        <span class="hint" data-svc-auto hidden></span>
         <span class="hint err" data-err="service" hidden></span>
+      </div>
+      <label class="refer-toggle" data-refer-toggle-wrap><input type="checkbox" data-refer-toggle>${icon('ambulance')}<b>ส่งต่อโรงพยาบาล</b></label>
+      <div class="refer-box" data-refer hidden>
+        <div class="refer-h">${icon('ambulance')}<b>ข้อมูลการส่งต่อ</b><span class="small muted">บันทึกแล้วระบบสร้าง Follow-up Card ใน Task Center ให้อัตโนมัติ</span></div>
+        <div class="g3">
+          <label class="field"><span class="label">โรงพยาบาลที่ส่งต่อ <span class="req">*</span></span><input class="input" name="referHospital" autocomplete="off" placeholder="เช่น รพ.ชลบุรี"><span class="hint err" data-err="referHospital" hidden></span></label>
+          <div class="field"><span class="label">Referral Date</span><div class="refer-val num" data-ref-date>-</div></div>
+          <div class="field"><span class="label">Due Date (${FOLLOWUP_WORKING_DAYS} วันทำการ)</span><div class="refer-val num" data-ref-due>-</div><span class="hint" data-ref-skip></span></div>
+        </div>
       </div>
     </section>`;
 }
@@ -256,7 +273,7 @@ function sec3() {
 }
 
 function sec4() {
-  const types = [...new Set(st.meds.map((m) => m.type).filter(Boolean))].sort();
+  const types = [...new Set(st.meds.filter((m) => m.active).map((m) => m.type).filter(Boolean))].sort();
   return html`
     <section class="sec" id="s4">
       <div class="sec-h"><span class="no">4</span><h2>รายการยา</h2><span class="muted small" style="margin-left:auto" data-med-count></span></div>
@@ -279,7 +296,7 @@ function bind() {
   const form = $('[data-form]', root);
   const f = st.f;
   // ค่าเริ่มต้นของ input ข้อความ
-  ['visitDate', 'chiefComplaint', 'physicalExamination', 'advice', ...VITALS.map((v) => v.key)].forEach((k) => { form[k].value = f[k] || ''; });
+  ['visitDate', 'chiefComplaint', 'physicalExamination', 'advice', 'referHospital', ...VITALS.map((v) => v.key)].forEach((k) => { form[k].value = f[k] || ''; });
   form.addEventListener('submit', (e) => e.preventDefault());
   form.addEventListener('input', (e) => {
     const k = e.target.name;
@@ -287,16 +304,26 @@ function bind() {
     f[k] = e.target.value;
     if (VITALS.some((v) => v.key === k)) renderVitals();
     if (k === 'chiefComplaint' && f[k].trim()) hideErr('chiefComplaint');
+    if (k === 'referHospital' && f[k].trim()) hideErr('referHospital');
+    if (k === 'visitDate') renderRefer();
     renderStatus(); saveDraft();
   });
 
   $('[data-esi]', root).addEventListener('click', (e) => {
     const b = e.target.closest('[data-n]'); if (!b) return;
-    f.esi = +b.dataset.n; hideErr('esi'); renderEsi(); renderStatus(); saveDraft();
+    f.esi = +b.dataset.n; hideErr('esi');
+    if (applyEsiAuto() && f.service) hideErr('service');
+    renderEsi(); renderSvc(); renderStatus(); saveDraft();
+  });
+  $('[data-refer-toggle]', root).addEventListener('change', (e) => {
+    f.refer = e.target.checked;
+    if (!f.refer) hideErr('referHospital');
+    renderRefer(); renderStatus(); saveDraft();
+    if (f.refer) $('[name="referHospital"]', root).focus();
   });
   $('[data-svc]', root).addEventListener('click', (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
-    f.service = b.dataset.v; hideErr('service'); renderSvc(); renderStatus(); saveDraft();
+    f.service = b.dataset.v; f.svcAuto = false; hideErr('service'); renderSvc(); renderStatus(); saveDraft();
   });
   $('[data-pain]', root).addEventListener('click', (e) => {
     const b = e.target.closest('[data-p]'); if (!b) return;
@@ -354,6 +381,62 @@ function renderEsi() {
 }
 function renderSvc() {
   $$('[data-svc] [data-v]', root).forEach((b) => { const on = b.dataset.v === st.f.service; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  renderRefer();
+  const note = $('[data-svc-auto]', root);
+  if (note) {
+    note.hidden = !st.f.svcAuto;
+    note.innerHTML = String(st.f.svcAuto ? html`${icon('info')}เลือก "${ESI_AUTO_SERVICE}" ให้อัตโนมัติจาก ESI ${st.f.esi} · เปลี่ยนได้` : '');
+  }
+}
+const isRefer = () => !!st.f.refer;
+const referralDateOf = (visitDate) => String(visitDate || '').slice(0, 10);
+
+/** ส่วน "ข้อมูลการส่งต่อ" + ปุ่มบันทึก (ส่งต่อ = สีส้ม ไอคอนรถพยาบาล) */
+let dueToken = 0;
+function renderRefer() {
+  const box = $('[data-refer]', root); if (!box) return;
+  const on = isRefer();
+  box.hidden = !on;
+  const tg = $('[data-refer-toggle]', root);
+  tg.checked = on;
+  $('[data-refer-toggle-wrap]', root).classList.toggle('on', on);
+  renderSaveBtn();
+  if (!on) return;
+  const rd = referralDateOf(st.f.visitDate);
+  $('[data-ref-date]', root).textContent = rd ? dateChip(rd + 'T00:00') : '-';
+  const dueEl = $('[data-ref-due]', root), skipEl = $('[data-ref-skip]', root);
+  if (!rd) { dueEl.textContent = '-'; skipEl.textContent = ''; return; }
+  const token = ++dueToken;
+  dueEl.textContent = 'กำลังคำนวณ...';
+  addWorkingDays(rd, FOLLOWUP_WORKING_DAYS).then((r) => {
+    if (token !== dueToken || !dueEl.isConnected) return;
+    dueEl.textContent = dateChip(r.date + 'T00:00');
+    skipEl.classList.toggle('err', !r.calendarOk);
+    skipEl.textContent = !r.calendarOk ? 'โหลดปฏิทินวันหยุดไม่ได้ — นับเฉพาะเสาร์-อาทิตย์'
+      : r.skipped.length ? `ไม่นับวันหยุด ${r.skipped.map((x) => `${dateShort(x.date + 'T00:00')} (${x.name})`).join(', ')}` : '';
+  });
+}
+function renderSaveBtn() {
+  const btn = $('[data-save]', root); if (!btn || st.saving) return;
+  const refer = isRefer();
+  btn.classList.toggle('primary', !refer);
+  btn.classList.toggle('refer', refer);
+  const label = refer ? (st.queue ? 'บันทึก ส่งต่อ และปิดคิว' : 'บันทึกและส่งต่อ') : (st.queue ? 'บันทึกและปิดคิว' : 'บันทึกการรักษา');
+  btn.innerHTML = String(html`${icon(refer ? 'ambulance' : 'check')}${label}<span class="kbd">Ctrl S</span>`);
+}
+
+/** ESI 1–2 → เลือก "ฉุกเฉิน" ให้ ถ้ายังไม่ได้เลือกประเภทบริการเอง (ผู้ใช้เปลี่ยนได้)
+ *  ESI 3–5 → ยกเลิกค่าที่ระบบเลือกให้ (ไม่แตะค่าที่ผู้ใช้เลือกเอง) · คืน true ถ้ามีการเปลี่ยน */
+function applyEsiAuto() {
+  const f = st.f;
+  if (f.esi >= 1 && f.esi <= 2) {
+    if (f.service && !f.svcAuto) return false;
+    const changed = f.service !== ESI_AUTO_SERVICE;
+    f.service = ESI_AUTO_SERVICE; f.svcAuto = true;
+    return changed;
+  }
+  if (f.svcAuto) { f.service = ''; f.svcAuto = false; return true; }
+  return false;
 }
 function vitalIssues() {
   return VITALS.map((v) => ({ v, r: v.check(st.f[v.key]) })).filter((x) => x.r);
@@ -472,7 +555,7 @@ function bindMeds() {
   const draw = (force) => {
     const text = q.value.trim().toLowerCase();
     if (!text && !force) { dd.hidden = true; return; }
-    list = st.meds.filter((m) => (!st.typeFilter || m.type === st.typeFilter) && (!text || (m.name || '').toLowerCase().includes(text))).slice(0, 30);
+    list = st.meds.filter((m) => m.active && (!st.typeFilter || m.type === st.typeFilter) && (!text || (m.name || '').toLowerCase().includes(text))).slice(0, 30);
     act = Math.min(act, Math.max(0, list.length - 1));
     dd.hidden = false;
     dd.innerHTML = String(list.length ? html`${list.map((m, k) => {
@@ -547,7 +630,7 @@ function renderMeds() {
   const cat = dx?.code ? st.icdMap[dx.code] : '';
   if (cat) {
     const list = st.meds
-      .filter((m) => m.type === cat && !st.items.some((i) => i.name === m.name) && !allergyHit(m.name, st.allergies))
+      .filter((m) => m.active && m.type === cat && !st.items.some((i) => i.name === m.name) && !allergyHit(m.name, st.allergies))
       .map((m) => ({ m, s: medStatus(m) }))
       .sort((a, b) => (a.s.expired - b.s.expired) || (a.s.out - b.s.out) || b.m.qty - a.m.qty)
       .slice(0, 5);
@@ -603,6 +686,7 @@ function problems() {
   if (!f.visitDate) p.visitDate = 'กรุณาระบุวันที่/เวลา';
   if (!f.esi) p.esi = 'กรุณาเลือก ESI';
   if (!f.service) p.service = 'กรุณาเลือกประเภทบริการ';
+  if (isRefer() && !f.referHospital.trim()) p.referHospital = 'กรุณากรอกโรงพยาบาลที่ส่งต่อ';
   if (!f.chiefComplaint.trim()) p.chiefComplaint = 'กรุณากรอก Chief complaint';
   if (!f.dx) p.dx = 'กรุณาเลือกการวินิจฉัย';
   return p;
@@ -613,7 +697,7 @@ const badQty = () => st.items.filter((it) => !(Number(it.quantity) > 0)).length;
 function renderStatus() {
   const p = problems();
   const sectionState = {
-    s1: p.esi || p.service || p.visitDate ? '' : 'ok',
+    s1: p.esi || p.service || p.visitDate || p.referHospital ? '' : 'ok',
     s2: vitalIssues().length ? 'warn' : VITALS.some((v) => st.f[v.key]) ? 'ok' : '',
     s3: p.chiefComplaint || p.dx ? '' : 'ok',
     s4: allergyPending() || badQty() ? 'warn' : st.items.length ? 'ok' : '',
@@ -649,7 +733,7 @@ async function save() {
   Object.entries(p).forEach(([k, m]) => showErr(k, m));
   renderStatus();
   if (Object.keys(p).length) {
-    const firstKey = ['visitDate', 'esi', 'service', 'chiefComplaint', 'dx'].find((k) => p[k]);
+    const firstKey = ['visitDate', 'esi', 'service', 'referHospital', 'chiefComplaint', 'dx'].find((k) => p[k]);
     const target = firstKey === 'visitDate' ? $('[name="visitDate"]', root) : $(`[data-err="${firstKey}"]`, root);
     target?.closest('.field')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
@@ -679,11 +763,34 @@ async function save() {
   const btn = $('[data-save]', root);
   busy(btn, true, 'กำลังบันทึก...');
   try {
+    // ส่งต่อ: เก็บข้อมูล Referral ไว้ในการรักษา (ระบบต้นทาง) แล้วสร้าง Follow-up Card
+    let due = null;
+    if (isRefer()) {
+      const referralDate = referralDateOf(f.visitDate);
+      due = await addWorkingDays(referralDate, FOLLOWUP_WORKING_DAYS);
+      card.referral = { hospital: f.referHospital.trim(), referralDate, dueDate: due.date };
+    }
     const { id: opdId, stockErrors } = await api.addOpdCard(st.empId, card, session.staff);
+    if (card.medicines?.length) refreshMedTasks({ force: true }); // ตัดสต็อกแล้ว → ตรวจ Low Stock ใหม่
     clearDraft();
+    if (card.referral) {
+      try {
+        await api.upsertFollowupFromReferral(opdId, { empId: st.empId, ...card.referral, dueCalendarOk: due.calendarOk, visitDate: card.visitDate }, session.staff);
+        toast('สร้าง Follow-up Card แล้ว', `${card.referral.hospital} · Due Date ${dateChip(due.date + 'T00:00')}${due.calendarOk ? '' : ' (ไม่ได้หักวันหยุดนักขัตฤกษ์)'}`, due.calendarOk ? 'ok' : 'warn', 6000);
+      } catch (e) { console.error('upsertFollowup', e); toast('บันทึกการรักษาแล้ว แต่สร้าง Follow-up Card ไม่สำเร็จ', api.errorText(e), 'err', 8000); }
+    }
     let queueMsg = '';
-    if (st.queue) {
-      const status = serviceOf(card.serviceType)?.key === 'refer' ? 'referred' : 'done';
+    const status = card.referral ? 'referred' : 'done';
+    if (!st.queue) {
+      // ไม่ผ่านคิว → สร้างคิวที่ปิดแล้วให้แสดงในแท็บเสร็จสิ้น/ส่งต่อ (เฉพาะการรักษาของวันนี้)
+      const arrivedAt = new Date(f.visitDate);
+      if (!isNaN(arrivedAt) && arrivedAt.toDateString() === new Date().toDateString()) {
+        try {
+          const r = await api.addClosedQueue({ employeeDocId: st.empId, chiefComplaint: card.chiefComplaint, esi: f.esi, arrivedAt, status, opdCardId: opdId }, session.staff);
+          queueMsg = ` · คิว #${r.no}${status === 'referred' ? ' (ส่งต่อ)' : ''}`;
+        } catch (e) { console.error('addClosedQueue', e); toast('บันทึกการรักษาแล้ว แต่สร้างคิวไม่สำเร็จ', `รายการนี้จะไม่แสดงในหน้าคิว · ${api.errorText(e)}`, 'warn', 8000); }
+      }
+    } else {
       try { await api.closeQueue(st.queue.id, status, opdId, session.staff); queueMsg = ` · ปิดคิว #${st.queue.no}${status === 'referred' ? ' (ส่งต่อ)' : ''}`; }
       catch (e) { console.error('closeQueue', e); toast('บันทึกการรักษาแล้ว แต่ปิดคิวไม่สำเร็จ', `ปิดคิวเองได้ที่หน้าคิว · ${api.errorText(e)}`, 'warn', 8000); }
     }

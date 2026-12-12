@@ -65,7 +65,7 @@ export function daysTo(date) {
   return Math.floor((d - t) / 86400000);
 }
 
-/** สถานะยา: { expired, expiring, days, out, low } */
+/** สถานะยา: { expired, expiring, days, out, low } · low = ถึงจุดสั่งซื้อ */
 export function medStatus(m, after = m.qty) {
   const days = m.expiry ? daysTo(m.expiry) : null;
   return {
@@ -73,6 +73,7 @@ export function medStatus(m, after = m.qty) {
     expired: days !== null && days <= 0,
     expiring: days !== null && days > 0 && days <= EXPIRY_WARN_DAYS,
     out: after <= 0,
-    low: after > 0 && after < LOW_STOCK,
+    // ต่ำกว่า/เท่ากับจุดสั่งซื้อ (Reorder Point จาก Safety Stock) · ยังคำนวณไม่ได้ → เกณฑ์เดิม LOW_STOCK
+    low: after > 0 && (m.reorder ? after <= m.reorder.rop : after < LOW_STOCK),
   };
 }
