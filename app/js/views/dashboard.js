@@ -569,7 +569,10 @@ function exportPdf() {
     <span>Reporting Period ${rangeText(st.from, st.to)} · Comparison ${rangeText(st.cfrom, st.cto)}</span>
     <span>แหล่งข้อมูล: ${D.SOURCES.map((s) => `${s.label} ${D.store[s.id].at ? time(D.store[s.id].at) : '—'}${D.store[s.id].err && D.store[s.id].data ? ' (Data Not Updated)' : ''}`).join(' · ')}</span><span>Page 1 of 1</span>`);
   document.body.classList.add('print-dash');
-  const done = () => { document.body.classList.remove('print-dash'); window.removeEventListener('afterprint', done); };
+  // ย่อให้พอดี A4 แนวนอน 1 หน้า: พื้นที่พิมพ์ 281×194 มม. (หัก margin 8 มม.) ≈ 1062×733 px · เผื่อ 3%
+  const dash = $('.dash', root);
+  dash.style.setProperty('--pz', String(Math.min(1062 / dash.scrollWidth, 733 / dash.scrollHeight) * 0.97));
+  const done = () => { document.body.classList.remove('print-dash'); dash.style.removeProperty('--pz'); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
   setTimeout(() => window.print(), 50);
 }
