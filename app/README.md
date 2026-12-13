@@ -152,5 +152,5 @@ query ที่ใช้มีแค่เงื่อนไขเท่าก�
 - **Operational Workload**: A. Referral Follow-up (Completed/Exception = ปิดในงวด, Open = ยังเปิด ณ วันสิ้นงวด; % ของ 3 กลุ่มรวม) · B. Other Activities = รอเชื่อมต่อแหล่งข้อมูลภายนอก · C. Medication: Inspection Completion = Quarterly + Alert ที่ครบกำหนดในงวดและปิดแล้ว ÷ ทั้งหมด; Stock/Expiry Discrepancy = รายการไม่ตรง ÷ รายการที่ตรวจ (ตามวันที่ตรวจ)
 - **Coordination**: Workload = เคสที่สร้างหรือมี Follow-up ในงวด · สถานะ ณ วันสิ้นงวด · Open = ยังไม่ปิด ณ วันสิ้นงวด
 - **Customer Satisfaction** (สูตรเดียวกับสรุปรายเดือนในชีต): Satisfaction = ค่าเฉลี่ยคะแนนรายวัน (วันที่มีผู้ตอบ) ÷ 5 × 100 · Response Rate = Σผู้ตอบ ÷ Σผู้รับบริการ · KPI เทียบเป้า `CSAT_KPI_TARGET` (95%)
-- **Export PDF**: A4 แนวนอน 1 หน้า (ตัวเลขรวมเท่านั้น ไม่มี CN/ชื่อ) พร้อม Exported by / เวลา / ช่วงเวลา / เวลาแหล่งข้อมูล
+- **Export PNG / PDF**: ดาวน์โหลดไฟล์ทันที (ไม่ผ่านหน้าต่างพิมพ์) · PNG = ภาพเต็มหน้า · PDF = A4 แนวนอน 1 หน้า (ตัวเลขรวมเท่านั้น ไม่มี CN/ชื่อ) พร้อม Exported by / เวลา / ช่วงเวลา / เวลาแหล่งข้อมูล
 - ตั้งค่าใน `js/config.js`: `ORG_NAME`, `CLINIC_OPEN_WEEKDAYS`, `CSAT_SHEET_ID`, `CSAT_SHEET_TAB`, `CSAT_KPI_TARGET`, `DASH_REFRESH_MIN`, `DASH_CSAT_REFRESH_MIN`

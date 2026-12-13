@@ -561,18 +561,18 @@ mark{background:#FFF0B3;color:inherit;border-radius:3px;padding:0 1px}
 /* ================= Dashboard (Executive Summary) ================= */
 .dash{gap:16px;max-width:1440px}
 .dash [data-body]{display:flex;flex-direction:column;gap:16px}
-.dash-hd{position:relative;display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px 22px;border-radius:14px;background:#0A2463;color:#fff;overflow:hidden}
+.dash-hd{position:relative;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 20px;border-radius:14px;background:#0A2463;color:#fff;overflow:hidden}
 .dash-hd::after{content:"";position:absolute;right:-60px;top:-40px;width:520px;height:170px;border-radius:50%;background:#12347F;opacity:.8;pointer-events:none}
 .dash-hd>*{position:relative;z-index:1}
-.dash-logo svg{width:42px;height:50px;display:block}
-.dash-title h1{margin:0;font-size:22px;font-weight:600;line-height:1.25}
-.dash-title p{margin:0;font-size:16px;font-weight:300;opacity:.9}
-.dash-ctl{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.dash-pill{display:flex;flex-direction:column;align-items:flex-start;gap:0;height:50px;justify-content:center;padding:0 14px;border:1px solid #2F4E95;border-radius:10px;background:#12347F;color:#fff;font:inherit;cursor:pointer;line-height:1.3}
-.dash-pill small{font-size:12px;opacity:.85}.dash-pill b{font-weight:500;display:inline-flex;align-items:center;gap:4px}
+.dash-logo svg{width:36px;height:42px;display:block}
+.dash-title h1{margin:0;font-size:20px;white-space:nowrap;font-weight:600;line-height:1.25}
+.dash-title p{margin:0;font-size:14px;white-space:nowrap;font-weight:300;opacity:.9}
+.dash-ctl{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dash-pill{display:flex;flex-direction:column;align-items:flex-start;gap:0;height:42px;justify-content:center;padding:0 12px;border:1px solid #2F4E95;border-radius:10px;background:#12347F;color:#fff;font:inherit;cursor:pointer;line-height:1.3}
+.dash-pill small{font-size:11px;opacity:.85}.dash-pill b{font-size:13px;font-weight:500;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 .dash-pill:hover{background:#1A3F93}
-.dash-exp{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-radius:22px;background:#fff;color:#0A2463;font-weight:500;cursor:pointer}
-.dash-sync{display:flex;flex-direction:column;align-items:flex-end;gap:1px;font-size:12px;color:#DCE6F7;line-height:1.45}
+.dash-exp{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:17px;background:#fff;color:#0A2463;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer}
+.dash-sync{display:flex;flex-direction:column;align-items:flex-end;gap:0;font-size:12px;white-space:nowrap;color:#DCE6F7;line-height:1.45}
 .dash-src{display:flex;gap:8px}.dash-src .ok{color:#7EE2A8}.dash-src .bad{color:#FFB38A}.dash-src .ld{color:#AFC2E8}
 .dash-act{display:flex;gap:6px}
 .dash-act button{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:#fff;font:inherit;font-size:12px;cursor:pointer;padding:2px 4px;border-radius:4px;text-decoration:underline}
@@ -672,30 +672,23 @@ mark{background:#FFF0B3;color:inherit;border-radius:3px;padding:0 1px}
 .dd-pg{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink-2)}
 .dkv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 16px;margin:0;font-size:14px}
 .dkv dt{color:var(--ink-3)}.dkv dd{margin:0;white-space:pre-line}
-/* PDF: A4 แนวนอน 1 หน้า
-   layout ตอน Export อยู่นอก @media print เพื่อให้ JS วัดความสูงจริงก่อนพิมพ์ แล้วตั้ง --pz ให้ย่อพอดี 1 หน้า */
-body.print-dash .dash{padding:0;max-width:none;width:1440px;display:flex !important;flex-direction:column;gap:12px}
-body.print-dash .dash-print-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;font-size:12px;color:#465263}
-body.print-dash .dcard{box-shadow:none;border:1px solid #DDE3EA;break-inside:avoid}
+/* Export PNG / PDF: จับภาพ .dash ใน layout จอกว้างคงที่ 1440px (JS โคลน .dash ไปไว้ใน div.print-dash นอกจอ จึงไม่กระทบหน้าที่ผู้ใช้เห็น) */
+.print-dash .dash{padding:16px;max-width:none;width:1440px;display:flex !important;flex-direction:column;gap:12px;background:#fff}
+.print-dash .dash-ctl{display:none !important}
+.print-dash .dash-print-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;font-size:12px;color:#465263}
+.print-dash .dcard{box-shadow:none;border:1px solid #DDE3EA;break-inside:avoid}
 /* หน้ากระดาษแคบกว่าจอ: บังคับ layout แบบจอกว้าง (ไม่ให้ media query ยุบเป็นคอลัมน์เดียว) */
-body.print-dash .dash-r1{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr) !important}
-body.print-dash .dash-r2{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) !important}
-body.print-dash .dtiles{grid-template-columns:repeat(var(--n,6),minmax(0,1fr)) !important}
-body.print-dash .dtiles.three{grid-template-columns:repeat(3,minmax(0,1fr)) !important}
-body.print-dash .dash-split{flex-direction:row !important}
-body.print-dash .dash-dx{padding-left:16px !important;border-left:1px solid var(--line) !important}
-body.print-dash .dbody.cs{flex-direction:row !important}
-body.print-dash .cs-side{width:160px !important;flex-direction:column !important}
-body.print-dash .dash-ins{flex-direction:row !important;align-items:center !important}
-body.print-dash .di-list{grid-template-columns:repeat(3,minmax(0,1fr)) !important;gap:0 !important}
-body.print-dash .di{border-left:1px solid #B7C8E6 !important;padding:0 18px !important}
-@media print{
-  @page{size:A4 landscape;margin:8mm}
-  body.print-dash .side,body.print-dash .top,body.print-dash .toasts,body.print-dash .layer,body.print-dash .pop,body.print-dash .dash-ctl{display:none !important}
-  body.print-dash,body.print-dash .app,body.print-dash .main{background:#fff !important;display:block !important}
-  body.print-dash .dash{zoom:var(--pz,.7)}
-  body.print-dash *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-}
+.print-dash .dash-r1{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr) !important}
+.print-dash .dash-r2{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) !important}
+.print-dash .dtiles{grid-template-columns:repeat(var(--n,6),minmax(0,1fr)) !important}
+.print-dash .dtiles.three{grid-template-columns:repeat(3,minmax(0,1fr)) !important}
+.print-dash .dash-split{flex-direction:row !important}
+.print-dash .dash-dx{padding-left:16px !important;border-left:1px solid var(--line) !important}
+.print-dash .dbody.cs{flex-direction:row !important}
+.print-dash .cs-side{width:160px !important;flex-direction:column !important}
+.print-dash .dash-ins{flex-direction:row !important;align-items:center !important}
+.print-dash .di-list{grid-template-columns:repeat(3,minmax(0,1fr)) !important;gap:0 !important}
+.print-dash .di{border-left:1px solid #B7C8E6 !important;padding:0 18px !important}
 .dd-acts{display:flex;flex-wrap:wrap;gap:8px}
 .lx-form{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .lx-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-2)}

@@ -172,9 +172,9 @@ function renderSync() {
     <span>อัปเดตล่าสุด ${last ? `${dateShort(last)} ${time(last)}` : '—'}</span>
     <span class="dash-src">${D.SOURCES.map((s) => { const x = D.store[s.id]; const cls = x.loading ? 'ld' : x.ok ? 'ok' : x.err ? 'bad' : 'ld';
       return html`<span class="${cls}" title="${s.label}: ${x.loading ? 'กำลังโหลด' : x.ok ? `Synced ${time(x.at)}` : x.err ? `Data Not Updated${x.at ? ` · ข้อมูล ณ ${time(x.at)}` : ''} — ${x.err.message || ''}` : ''}">● ${s.id === 'clinic' ? 'Clinic' : s.id === 'tasks' ? 'Task' : 'Sheets'}</span>`; })}</span>
-    <span class="dash-act"><button type="button" data-refresh>${icon('refresh', 'sm')}Refresh</button><button type="button" data-pdf>${icon('download', 'sm')}Export PDF</button></span>`);
+    <span class="dash-act"><button type="button" data-refresh>${icon('refresh', 'sm')}Refresh</button><button type="button" data-exp-fmt="png">${icon('download', 'sm')}PNG</button><button type="button" data-exp-fmt="pdf">${icon('download', 'sm')}PDF</button></span>`);
   $('[data-refresh]', box).addEventListener('click', () => { if (any.some((s) => s.loading)) return; refreshAll(); });
-  $('[data-pdf]', box).addEventListener('click', exportPdf);
+  $$('[data-exp-fmt]', box).forEach((b) => b.addEventListener('click', () => exportFile(b.dataset.expFmt, b)));
 }
 
 /* ---------------- เนื้อหา ---------------- */
@@ -561,18 +561,92 @@ function openDrawer(id) {
   });
 }
 
-/* ---------------- Export PDF (A4 แนวนอน 1 หน้า · ตัวเลขรวมเท่านั้น) ---------------- */
-function exportPdf() {
-  const meta = $('.dash-print-meta', root);
+/* ---------------- Export PNG / PDF (ดาวน์โหลดไฟล์ทันที · ตัวเลขรวมเท่านั้น) ----------------
+   โคลนหน้า Dashboard ไปจัด layout จอกว้างนอกจอ (div.print-dash) แล้วจับภาพด้วย html-to-image
+   PNG = บันทึกภาพตรง ๆ · PDF = วางภาพลง A4 แนวนอน 1 หน้า (jsPDF) · โหลด library เมื่อกดครั้งแรกเท่านั้น */
+const LIB_IMG = 'https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/+esm';
+const LIB_PDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/+esm';
+let exporting = false;
+
+async function exportFile(fmt, btn) {
+  if (exporting) return;
+  exporting = true; btn.disabled = true;
+  // จับภาพจากสำเนาที่วางไว้นอกจอ (div.print-dash) → หน้าที่ผู้ใช้เห็นไม่เปลี่ยน
+  const host = document.createElement('div');
+  host.className = 'print-dash';
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = 'position:fixed;left:-100000px;top:0;pointer-events:none';
+  const dash = $('.dash', root).cloneNode(true);
+  host.append(dash);
   const at = new Date();
-  meta.innerHTML = String(html`<span>Exported ${dateMedium(at)} ${time(at)} · โดย ${session.staff?.name || '-'}</span>
+  $('.dash-print-meta', dash).innerHTML = String(html`<span>Exported ${dateMedium(at)} ${time(at)} · โดย ${session.staff?.name || '-'}</span>
     <span>Reporting Period ${rangeText(st.from, st.to)} · Comparison ${rangeText(st.cfrom, st.cto)}</span>
-    <span>แหล่งข้อมูล: ${D.SOURCES.map((s) => `${s.label} ${D.store[s.id].at ? time(D.store[s.id].at) : '—'}${D.store[s.id].err && D.store[s.id].data ? ' (Data Not Updated)' : ''}`).join(' · ')}</span><span>Page 1 of 1</span>`);
-  document.body.classList.add('print-dash');
-  // ย่อให้พอดี A4 แนวนอน 1 หน้า: พื้นที่พิมพ์ 281×194 มม. (หัก margin 8 มม.) ≈ 1062×733 px · เผื่อ 3%
-  const dash = $('.dash', root);
-  dash.style.setProperty('--pz', String(Math.min(1062 / dash.scrollWidth, 733 / dash.scrollHeight) * 0.97));
-  const done = () => { document.body.classList.remove('print-dash'); dash.style.removeProperty('--pz'); window.removeEventListener('afterprint', done); };
-  window.addEventListener('afterprint', done);
-  setTimeout(() => window.print(), 50);
+    <span>แหล่งข้อมูล: ${D.SOURCES.map((s) => `${s.label} ${D.store[s.id].at ? time(D.store[s.id].at) : '—'}${D.store[s.id].err && D.store[s.id].data ? ' (Data Not Updated)' : ''}`).join(' · ')}</span>`);
+  document.body.append(host);
+  try {
+    const [{ toCanvas }, pdfLib] = await Promise.all([import(LIB_IMG), fmt === 'pdf' ? import(LIB_PDF) : null]);
+    await document.fonts?.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const fontEmbedCSS = await fontCss();
+    inlineSvgStyles(dash);
+    const canvas = await toCanvas(dash, { pixelRatio: 2, backgroundColor: '#ffffff', width: dash.scrollWidth, height: dash.scrollHeight, fontEmbedCSS });
+    const name = `dashboard_${st.from}_${st.to}`;
+    if (fmt === 'png') {
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      download(URL.createObjectURL(blob), `${name}.png`, true);
+    } else {
+      const { jsPDF } = pdfLib;
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      // พื้นที่พิมพ์ A4 แนวนอนหัก margin 8 มม. = 281×194 มม. · ย่อภาพให้พอดีแล้ววางกลางหน้า
+      const W = 281, H = 194, k = Math.min(W / canvas.width, H / canvas.height);
+      const w = canvas.width * k, h = canvas.height * k;
+      doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 8 + (W - w) / 2, 8, w, h);
+      doc.setProperties({ title: `${ORG_NAME} — Executive Summary ${rangeText(st.from, st.to)}` });
+      doc.save(`${name}.pdf`);
+    }
+  } catch (e) {
+    console.error(e);
+    toast('Export ไม่สำเร็จ', e.message || '', 'err');
+  } finally {
+    host.remove();
+    exporting = false; btn.disabled = false;
+  }
+}
+
+/** กราฟ SVG ใช้สไตล์จาก class ใน app.css ซึ่ง html-to-image ไม่ได้คัดลอกให้ลูกของ <svg> ครบ
+ *  (เส้นกราฟจึงกลายเป็นรูปทึบสีดำ) → เขียน computed style ลง style="" ของสำเนาที่ใช้จับภาพ */
+const SVG_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'font-size', 'font-weight', 'font-family'];
+function inlineSvgStyles(el) {
+  $$('svg *', el).forEach((n) => {
+    const cs = getComputedStyle(n);
+    SVG_PROPS.forEach((p) => n.style.setProperty(p, cs.getPropertyValue(p)));
+  });
+}
+
+/** ฟอนต์ Prompt มาจาก Google Fonts (ข้ามโดเมน) html-to-image อ่าน stylesheet นั้นเองไม่ได้ จึงใช้ฟอนต์สำรองแทน
+ *  → ดึง CSS + ไฟล์ woff2 (เฉพาะชุดอักษรไทยและละติน) มาแปลงเป็น data URL เอง · เก็บไว้ใช้ซ้ำ */
+let fontCssCache;
+function fontCss() {
+  fontCssCache ||= (async () => {
+    const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find((l) => l.href.includes('fonts.googleapis.com'));
+    if (!link) return '';
+    const css = await (await fetch(link.href)).text();
+    const faces = css.split(/(?=\/\*\s*[\w-]+\s*\*\/)/).filter((b) => /^\/\*\s*(thai|latin)\s*\*\//.test(b.trim()));
+    const out = await Promise.all(faces.map(async (face) => {
+      const url = face.match(/url\(([^)]+)\)/)?.[1];
+      if (!url) return '';
+      const blob = await (await fetch(url)).blob();
+      const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+      return face.replace(url, data);
+    }));
+    return out.join('\n');
+  })().catch((e) => { fontCssCache = null; console.warn('embed font failed', e); return ''; });
+  return fontCssCache;
+}
+
+function download(href, filename, revoke) {
+  const a = document.createElement('a');
+  a.href = href; a.download = filename;
+  document.body.append(a); a.click(); a.remove();
+  if (revoke) setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
