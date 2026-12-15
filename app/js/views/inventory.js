@@ -323,7 +323,9 @@ function bindTable() {
       $(`[data-hist="${id}"]`, root).innerHTML = String(histHtml(st.meds.find((m) => m.id === id)));
       return;
     }
-    const tr = e.target.closest('tr');
+    // ข้าม <tr> ของตาราง Lot ที่ซ้อนอยู่ในแถวรายละเอียด — ใช้แถวของตารางหลักเท่านั้น
+    let tr = e.target.closest('tr');
+    while (tr && tr.parentElement?.closest('tr')) tr = tr.parentElement.closest('tr');
     const id = tr?.dataset.id || tr?.previousElementSibling?.dataset.id;
     const m = st.meds?.find((x) => x.id === id);
     if (!m) return;
