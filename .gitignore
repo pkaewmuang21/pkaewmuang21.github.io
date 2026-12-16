@@ -9,6 +9,9 @@ pg-firstaid_*.json
 /import_export.html
 /PG First Aid Redesign.html
 
+# เอกสารออกแบบ / ไฟล์ตัวอย่างภายใน (มีราคายา) — ไม่ขึ้น GitHub สาธารณะ
+/app/docs/
+
 # อื่นๆ
 node_modules/
 .DS_Store
