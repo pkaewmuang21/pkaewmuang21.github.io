@@ -1,7 +1,7 @@
 // Dashboard — Business Rules (คำนวณล้วน ไม่แตะฐานข้อมูล) ใช้ร่วมกันทั้งหน้าจอและ PDF
 import { serviceOf, isReferral, esiOf } from './codes.js';
 import { toDate, ymd } from './format.js';
-import { WORKSTREAMS, CO_STATUS } from '../data/coord.js';
+import { WORKSTREAMS, CO_STATUS, DASH_ACTIVITIES } from '../data/coord.js';
 
 export const day = (v) => String(v || '').slice(0, 10);
 export const inRange = (d, from, to) => !!d && d >= from && d <= to;
@@ -77,8 +77,12 @@ export function compare(cur, cmp, curHas, cmpHas) {
 }
 
 /* ---------------- Section 02 ---------------- */
-export function referralFollowup(followups, from, to) {
-  const closedIn = (s) => followups.filter((f) => f.status === s && inRange(tsDay(f.closedAt), from, to));
+/** + Referral เก่าที่ใส่สถานะย้อนหลัง (referralExpenses.status) — นับตาม closedDate · เฉพาะที่ไม่มี Follow-up Card · ไม่นับเป็น Open */
+export function referralFollowup(followups, from, to, legacy = []) {
+  const fuIds = new Set(followups.map((f) => f.id));
+  const old = legacy.filter((x) => x.status && !fuIds.has(x.id))
+    .map((x) => ({ id: x.id, legacy: true, empId: x.empId, referralDate: day(x.visitDate), hospital: '', status: x.status, closedAt: x.closedDate, closedBy: x.closedBy || x.updatedBy, diagnosis: '', expense: x.amount, expenseStatus: x.amount === null || x.amount === undefined ? 'pending' : 'received' }));
+  const closedIn = (s) => [...followups, ...old].filter((f) => f.status === s && inRange(f.legacy ? f.closedAt : tsDay(f.closedAt), from, to));
   const open = followups.filter((f) => f.referralDate <= to && (f.status === 'pending' || tsDay(f.closedAt) > to));
   return { completed: closedIn('completed'), exception: closedIn('exception'), open };
 }
@@ -118,6 +122,10 @@ export function coordination(cards, from, to) {
   const byStatus = Object.fromEntries(Object.keys(CO_STATUS).map((s) => [s, work.filter((c) => statusAt(c, to) === s)]));
   const open = cards.filter((c) => tsDay(c.createdAt) <= to && statusAt(c, to) !== 'completed');
   return { work, byWs, byStatus, open };
+}
+/** B. Other Activities จากงานประสานงานที่ติดแท็ก dashActivity — นับเคสที่มี Action ในช่วง (กติกาเดียวกับ Workload) */
+export function otherActivities(cards, from, to) {
+  return Object.fromEntries(DASH_ACTIVITIES.map((a) => [a, cards.filter((c) => c.dashActivity === a && hasActionIn(c, from, to))]));
 }
 
 /* ---------------- Customer Satisfaction (สูตรเดียวกับสรุปรายเดือนในชีต) ---------------- */

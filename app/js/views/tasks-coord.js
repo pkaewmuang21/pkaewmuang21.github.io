@@ -46,7 +46,7 @@ export function reminderHtml(t, rem, { selected } = {}) {
 /* ---------------- ฟอร์มสร้าง/แก้ไข Main Card ---------------- */
 export function openCoordForm(t = null, all = []) {
   const editing = !!t, closed = t?.coStatus === 'completed';
-  const f = { workstream: t?.workstream || '', subType: t?.subType || '', subject: t?.subject || '', description: t?.description || '', party: t?.party || '', result: t?.result || '' };
+  const f = { workstream: t?.workstream || '', subType: t?.subType || '', subject: t?.subject || '', description: t?.description || '', party: t?.party || '', dashActivity: t?.dashActivity || '', result: t?.result || '' };
   const parties = [...new Set(all.map((x) => x.party).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
   openLayer({
     content: html`
@@ -59,7 +59,9 @@ export function openCoordForm(t = null, all = []) {
         <label class="field"><span class="label">Subject <span class="req">*</span></span><input class="input" name="subject" value="${f.subject}" placeholder="หัวข้อการประสานงาน" maxlength="200"></label>
         <label class="field"><span class="label">Description <span class="req">*</span></span><textarea class="input" name="description" rows="3" placeholder="รายละเอียดเรื่องที่ต้องประสานงาน">${f.description}</textarea></label>
         <label class="field"><span class="label">Related Party / Department <span class="req">*</span></span><input class="input" name="party" value="${f.party}" list="co-parties" placeholder="หน่วยงานหรือฝ่ายที่เกี่ยวข้อง"><datalist id="co-parties">${parties.map((p) => html`<option value="${p}">`)}</datalist></label>
-        ${closed ? html`<label class="field"><span class="label">Completion Result <span class="req">*</span></span><textarea class="input" name="result" rows="2">${f.result}</textarea><span class="hint">${icon('info')}งานนี้ Completed แล้ว — แก้ไขข้อมูลได้ สถานะยังเป็น Completed และอยู่ในประวัติ</span></label>` : ''}
+        <label class="field"><span class="label">Activity Type <span class="muted" style="font-weight:400">(ไม่บังคับ)</span></span>
+          <select class="input" name="dashActivity"><option value="">— ไม่ระบุ —</option>${co.DASH_ACTIVITIES.map((a) => html`<option value="${a}" ${a === f.dashActivity ? 'selected' : ''}>${a}</option>`)}</select></label>
+        ${closed ? html`<label class="field"><span class="label">Completion Result <span class="req">*</span></span><textarea class="input" name="result" rows="2">${f.result}</textarea></label>` : ''}
         <span class="hint err" data-err hidden></span>
       </form>
       <div class="modal-f"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button type="button" class="btn primary" data-save>${icon('check')}${editing ? 'บันทึก' : 'สร้างงาน'}</button></div>`,
@@ -81,7 +83,7 @@ export function openCoordForm(t = null, all = []) {
       form.addEventListener('submit', (e) => e.preventDefault());
       $$('[data-close]', box).forEach((b) => (b.onclick = close));
       $('[data-save]', box).onclick = async (e) => {
-        const data = { workstream: f.workstream, subType: el.subType.value, subject: el.subject.value, description: el.description.value, party: el.party.value, ...(closed ? { result: el.result.value } : {}) };
+        const data = { workstream: f.workstream, subType: el.subType.value, subject: el.subject.value, description: el.description.value, party: el.party.value, dashActivity: el.dashActivity.value, ...(closed ? { result: el.result.value } : {}) };
         const miss = [!data.workstream && 'Workstream', !data.subject.trim() && 'Subject', !data.description.trim() && 'Description', !data.party.trim() && 'Related Party', closed && !data.result.trim() && 'Completion Result'].filter(Boolean);
         const errEl = $('[data-err]', box);
         if (miss.length) { errEl.innerHTML = String(html`${icon('alertCircle')}กรุณากรอก: ${miss.join(', ')}`); errEl.hidden = false; return; }
@@ -118,6 +120,7 @@ export function renderCoordPanel(box, t, ctx) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tk-type coordination">${ws?.label || COORD_LABEL}</span><span class="small ${ST_CLS[t.coStatus]}" style="font-weight:500">${co.CO_STATUS[t.coStatus]}</span></div>
           <h2 style="margin-top:4px">${t.subject}</h2>
           ${t.subType ? html`<div class="small muted">${t.subType}</div>` : ''}
+          ${t.dashActivity ? html`<div class="small muted">Activity Type: ${t.dashActivity}</div>` : ''}
         </div>
         <button type="button" class="btn icon ghost" title="แก้ไข" aria-label="แก้ไขงาน" data-edit>${icon('edit')}</button>
         <button type="button" class="btn icon ghost" title="ลบ" aria-label="ลบงาน" data-del>${icon('trash')}</button>
@@ -140,7 +143,7 @@ export function renderCoordPanel(box, t, ctx) {
         ${closed ? '' : html`<div class="field co-close"><span class="label">ปิดงาน — Completion Result <span class="req">*</span></span>
           <textarea class="input" rows="2" data-result placeholder="ผลสรุปเมื่อปิดงาน (บรรลุวัตถุประสงค์ / ได้รับคำตอบ / มีข้อสรุปแล้ว)">${ui.result}</textarea></div>`}
       </div>
-      ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('info', 'sm')}แก้ไขได้ (ยังคงอยู่ในประวัติ) · แก้ไขล่าสุด ${dateShort(t.updatedAt)} ${time(t.updatedAt)} · ${t.updatedBy || '-'}</div>`
+      ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">แก้ไขล่าสุด ${dateShort(t.updatedAt)} ${time(t.updatedAt)} · ${t.updatedBy || '-'}</div>`
         : html`<div class="pf"><span class="small muted" style="margin-right:auto;align-self:center">แก้ไขล่าสุด ${dateShort(t.updatedAt)} · ${t.updatedBy || '-'}</span><button type="button" class="btn primary" data-complete ${ui.result.trim() ? '' : 'disabled'}>${icon('checkCircle')}ปิดงาน (Completed)</button></div>`}
     </aside>`);
   bind($('.tk-panel', box), t, ctx);

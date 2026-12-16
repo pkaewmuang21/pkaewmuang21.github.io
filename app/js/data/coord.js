@@ -16,6 +16,8 @@ export const WORKSTREAMS = [
   { id: 'internal', label: 'Internal Company Coordination', short: 'Internal', subs: ['ประสานงานกับฝ่าย HR', 'ประสานงานกับแผนกต่าง ๆ ในบริษัท', 'ดำเนินการตามคำร้องขอ/ปัญหาที่เกี่ยวกับคลินิก', 'ประสานงานข้ามแผนก'] },
 ];
 export const wsOf = (id) => WORKSTREAMS.find((w) => w.id === id);
+/** ติดแท็กงานประสานงานให้ไปนับใน Dashboard › B. Other Activities ด้วย (ไม่บังคับ · ยังนับใน Coordination ตามเดิม) */
+export const DASH_ACTIVITIES = ['Workplace Health Support', 'Other Activities'];
 export const CO_STATUS = { in_progress: 'In Progress', waiting: 'Waiting for Others', completed: 'Completed' };
 
 /** ฟังทุกงานประสานงาน (สาขาเดียว — ไม่แยก location) */
@@ -29,7 +31,7 @@ export async function listCoordinations() {
 
 const clean = (v) => String(v ?? '').trim();
 function validateMain(d) {
-  const out = { workstream: d.workstream, subType: clean(d.subType), subject: clean(d.subject), description: clean(d.description), party: clean(d.party) };
+  const out = { workstream: d.workstream, subType: clean(d.subType), subject: clean(d.subject), description: clean(d.description), party: clean(d.party), dashActivity: DASH_ACTIVITIES.includes(d.dashActivity) ? d.dashActivity : '' };
   if (!wsOf(out.workstream) || !out.subject || !out.description || !out.party) throw Object.assign(new Error('กรอกข้อมูลที่จำเป็นไม่ครบ'), { code: 'invalid' });
   return out;
 }

@@ -46,6 +46,7 @@ export const ORG_NAME = 'ห้องพยาบาล · สำนักงา
 export const CLINIC_OPEN_WEEKDAYS = [1, 2, 3, 4, 5];   // วันเปิดให้บริการ (0 = อาทิตย์ … 6 = เสาร์) · ไม่นับวันหยุดนักขัตฤกษ์
 export const CSAT_SHEET_ID = '1qOLytLNplYmxZTauj6qF1S92rbO6yQUU4g1k10fKdh8'; // Google Sheet ความพึงพอใจ (ต้องแชร์ลิงก์ให้ดูได้)
 export const CSAT_SHEET_TAB = 'Daily_Summary';
+export const CSAT_SHEET_OLD_TAB = 'OLD_Summary'; // ข้อมูลย้อนหลัง · ใช้เฉพาะวันก่อนวันแรกของ Daily_Summary
 export const DASH_REFRESH_MIN = 5;        // Clinic Web App + Task Center
 export const DASH_CSAT_REFRESH_MIN = 15;  // Google Sheets
 export const CSAT_KPI_TARGET = 95;        // เป้า KPI ความพึงพอใจ (%)
