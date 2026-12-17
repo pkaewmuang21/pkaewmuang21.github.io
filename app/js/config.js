@@ -9,7 +9,8 @@ export const firebaseConfig = {
  * โหมดข้อมูล
  *  - 'firebase' : ใช้ Firestore + Google login จริง (ค่าเริ่มต้น)
  *  - 'mock'     : ใช้ข้อมูลจำลองในเบราว์เซอร์ ไม่ต้อง login (สำหรับพัฒนา/รีวิวดีไซน์)
- * เปิดโหมด mock ด้วย URL ?mode=mock ได้เฉพาะตอนรันบนเครื่อง (localhost)
+ *  - 'emu'      : Firestore Emulator บนเครื่อง (ข้อมูลจาก backup) · login + Cloud Functions (ถอด/เข้ารหัส CN) ยังใช้ของจริง — วิธีใช้ emulator/README.md
+ * เปิดโหมด mock / emu ด้วย URL ?mode=mock / ?mode=emu ได้เฉพาะตอนรันบนเครื่อง (localhost)
  * เพื่อกันผู้ใช้จริงบันทึกข้อมูลลงโหมดจำลองโดยไม่ตั้งใจ
  */
 export const DEFAULT_MODE = 'firebase';
@@ -18,9 +19,11 @@ const LOCAL = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostn
 export const MODE = (() => {
   const q = new URLSearchParams(location.search).get('mode');
   if (q === 'mock' && LOCAL) return 'mock';
+  if (q === 'emu' && LOCAL) return 'emu';
   if (q === 'firebase') return 'firebase';
   return DEFAULT_MODE;
 })();
+export const EMULATOR = { host: '127.0.0.1', port: 8080 }; // ต้องตรงกับ emulator/firebase.json
 
 // วันหยุดนักขัตฤกษ์: app/data/holidays.json (scripts/fetch-holidays.mjs ดึงจากปฏิทิน Google ตอน deploy)
 export const FOLLOWUP_WORKING_DAYS = 3; // Due Date = วันส่งต่อ + 3 วันทำการ

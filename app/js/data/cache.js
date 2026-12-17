@@ -1,7 +1,7 @@
 // IndexedDB cache (เหมือนระบบเดิม): ผลเข้า/ถอดรหัส CN 7–10 วัน (ต่างกันต่อ key) และรายชื่อพนักงาน 1 วัน
 import { MODE } from '../config.js';
 
-const PREFIX = MODE === 'mock' ? 'mock_' : '';
+const PREFIX = MODE === 'mock' ? 'mock_' : MODE === 'emu' ? 'emu_' : ''; // แยก cache ไม่ให้ปนกับข้อมูลจริง
 const DAY = 24 * 60 * 60 * 1000;
 
 function openDb(name, store, keyPath) {

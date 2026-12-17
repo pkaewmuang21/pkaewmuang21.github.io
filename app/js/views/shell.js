@@ -36,6 +36,7 @@ export function renderShell(root) {
           <span class="spacer"></span>
           <a class="qbadge" href="${href('queue')}" data-qbadge hidden></a>
           ${MODE === 'mock' ? html`<span class="mock-badge" title="ใช้ข้อมูลจำลอง ไม่เชื่อมต่อฐานข้อมูลจริง">${icon('info', 'sm')}จำลอง</span>` : ''}
+          ${MODE === 'emu' ? html`<span class="mock-badge" title="Firestore Emulator บนเครื่อง — ไม่แตะฐานข้อมูลจริง">${icon('info', 'sm')}Emulator</span>` : ''}
           <span class="chip num" data-clock>${icon('calendar')}<span></span></span>
           <button class="chip loc" type="button" data-loc>${icon('pin')}<span data-loc-name>${s.location || '-'}</span>${s.isAdmin ? icon('chevronDown', 'sm') : ''}</button>
           <button class="user" type="button" data-user style="border-top:0;border-right:0;border-bottom:0;background:transparent;cursor:pointer">

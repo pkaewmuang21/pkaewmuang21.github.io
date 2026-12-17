@@ -1,5 +1,5 @@
 // โหลด Firebase (compat SDK) หรือ mock ตามโหมด แล้วคืน { auth, db, functions, firebase }
-import { firebaseConfig, MODE } from '../config.js';
+import { firebaseConfig, MODE, EMULATOR } from '../config.js';
 
 const SDK = '9.23.0';
 const SDK_FILES = ['app', 'auth', 'firestore', 'functions'];
@@ -24,7 +24,9 @@ export async function initFirebase() {
   }
   const fb = window.firebase;
   fb.initializeApp(firebaseConfig);
-  ctx = { firebase: fb, auth: fb.auth(), db: fb.firestore(), functions: fb.functions() };
+  const db = fb.firestore();
+  if (MODE === 'emu') db.useEmulator(EMULATOR.host, EMULATOR.port); // เฉพาะ Firestore · Auth + Functions ใช้ของจริง
+  ctx = { firebase: fb, auth: fb.auth(), db, functions: fb.functions() };
   return ctx;
 }
 

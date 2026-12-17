@@ -21,6 +21,7 @@ npx serve -l 5173
 |---|---|
 | `/` | Firestore + Google login จริง (ค่าเริ่มต้น) |
 | `/?mode=mock` | ข้อมูลจำลอง ไม่ต้อง login ข้อมูลหายเมื่อรีเฟรช — **ใช้ได้เฉพาะ localhost** บนโดเมนจริงจะถูกบังคับเป็นข้อมูลจริงเสมอ |
+| `/?mode=emu` | Firestore Emulator บนเครื่อง (นำเข้าจาก backup) · login + Cloud Functions ใช้ของจริง — **เฉพาะ localhost** · วิธีใช้: [`emulator/README.md`](../emulator/README.md) |
 
 ## โครงสร้าง
 
