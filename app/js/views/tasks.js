@@ -93,7 +93,9 @@ async function computeDue() {
 }
 
 const today = () => ymd(new Date());
-const isLate = (t) => t.status === 'pending' && t.dueDate && t.dueDate <= today();
+// procurement ที่ส่งฝ่ายจัดซื้อแล้ว (rawStatus 'sent') ไม่นับว่าเลยกำหนด — รอรับยา / จ่ายให้ site
+const isSent = (t) => t.rawStatus === 'sent';
+const isLate = (t) => t.status === 'pending' && !isSent(t) && t.dueDate && t.dueDate <= today();
 const empOf = (t) => st.emp.get(t.empId);
 const cnOf = (t) => (empOf(t)?.cn ? `CN ${empOf(t).cn}` : 'CN …');
 const expKey = (t) => EXP_KEYS[t.expenseStatus] || 'pend';
@@ -147,7 +149,7 @@ function renderList() {
 
 function activeGroups() {
   const pending = (st.items || []).filter((t) => t.status === 'pending' && ofKind(t)).sort((a, b) => String(a.dueDate || '').localeCompare(String(b.dueDate || '')) || (toDate(a.createdAt) - toDate(b.createdAt)));
-  const due = pending.filter((t) => t.dueDate);
+  const due = pending.filter((t) => t.dueDate && !isSent(t));
   const coord = pending.filter((t) => t.kind === 'coordination');
   // งานประสานงานที่ถึงวันติดตาม (Reminder) → ย้าย Card ตัวจริงขึ้นไปแสดงในกลุ่มที่ถึงวันแล้ว (ไม่สร้าง Card ซ้ำ)
   const remCards = (st.mode === 'coord' || !st.kind || st.kind === 'coordination' ? dueReminders() : []).map((x) => x.t);
@@ -166,6 +168,7 @@ function activeGroups() {
     { label: 'ครบกำหนดภายใน 2 วันทำการ', tone: 'g-soon', items: due.filter((t) => !isLate(t) && (st.wd.get(t.dueDate) ?? 99) <= 2) },
     { label: 'ภายหลัง', tone: 'g-n', items: due.filter((t) => !isLate(t) && (st.wd.get(t.dueDate) ?? 99) > 2) },
     { label: 'Alert รอตรวจสอบ', tone: 'g-alert', items: pending.filter((t) => !t.dueDate && t.kind !== 'coordination') },
+    { label: 'ส่งฝ่ายจัดซื้อแล้ว · รอรับยาเข้า / จ่ายให้ site', tone: 'g-n', items: pending.filter(isSent) },
     { label: 'งานประสานงาน', tone: 'g-co', items: rest },
   ];
   return G.filter((g) => g.items.length);

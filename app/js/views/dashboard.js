@@ -415,14 +415,17 @@ function fuRows(list) {
 }
 const FU_COLS = () => ['วันที่ส่งต่อ', 'ผู้รับบริการ', 'โรงพยาบาล', 'สถานะ', 'Diagnosis', ...(st.showExpense ? ['Expense'] : [])];
 const TASK_TYPE = { quarterly: 'Quarterly Inspection', alert: 'Inventory Alert', procurement: 'Procurement' };
+const taskState = (t) => (t.status === 'completed' ? (t.closedWithRemark ? 'Completed with Remark' : 'Completed') : t.status === 'sent' ? 'ส่งแล้ว · รอรับยา/จ่าย site' : 'Open');
 function taskRows(list) {
   return list.map((t) => {
     const items = (t.items || []).filter((i) => !i.skipped);
     return {
       key: t.id, sort: { date: t.dueDate || C.day(toDate(t.createdAt) && ymd(toDate(t.createdAt))) },
-      cells: [TASK_TYPE[t.type] || t.type, t.period || '-', dt(t.dueDate || (toDate(t.createdAt) && ymd(toDate(t.createdAt)))), t.status === 'completed' ? 'Completed' : 'Open', `${items.length} รายการ`],
+      cells: [TASK_TYPE[t.type] || t.type, t.period || '-', dt(t.dueDate || (toDate(t.createdAt) && ymd(toDate(t.createdAt)))), taskState(t), `${items.length} รายการ`],
       text: `${TASK_TYPE[t.type]} ${t.period}`,
-      detail: () => kv([['Card', TASK_TYPE[t.type] || t.type], ['รอบ', t.period || '-'], ['ครบกำหนด', dt(t.dueDate)], ['สถานะ', t.status === 'completed' ? `Completed · ${dt(t.completedAt)}` : 'Open'],
+      detail: () => kv([['Card', TASK_TYPE[t.type] || t.type], ['รอบ', t.period || '-'], ['ครบกำหนด', dt(t.dueDate)], ['สถานะ', t.status === 'completed' ? `${taskState(t)} · ${dt(t.closedAt || t.completedAt)}` : taskState(t)],
+        ...(t.closedWithRemark ? [['Remark', t.closeRemark || '-']] : []),
+        ...(t.type === 'procurement' && t.sentAt ? [['ส่งฝ่ายจัดซื้อ', `${dt(t.sentAt)}${t.dueDate ? (C.day(toDate(t.sentAt) && ymd(toDate(t.sentAt))) <= t.dueDate ? ' · ตรงเวลา' : ' · เลยกำหนด') : ''}`]] : []),
         ['รายการยา', items.map((i) => i.name).join('\n') || '-']]),
     };
   });
@@ -472,7 +475,7 @@ function drawerSpec(id) {
   if (id === 'expense' && k.exp && st.showExpense) { const n = legacyReferrals().length; return { title: 'Hospital Expense', sub: per, summary: [['รวม (Received)', baht(k.exp.total)], ['จำนวน', `${k.exp.rows.length} เคส`], ...(k.exp.legacyCount ? [['ใส่ย้อนหลัง', `${k.exp.legacyCount} เคส`]] : [])], actions: n ? [{ label: `ใส่ข้อมูลย้อนหลังให้ Referral เก่า (${n} เคส)`, open: 'legacyexp' }] : [], cols: FU_COLS(), rows: fuRows(k.exp.rows) }; }
   if (id === 'legacyexp' && st.showExpense && D.store.clinic.data && D.store.tasks.data) { const list = legacyReferrals(); const done = list.filter((c) => hasAmt(legacyOf(c.id))); return { title: 'ข้อมูลย้อนหลัง · Referral เก่า', sub: 'Referral ที่ไม่มี Follow-up Card (ทุกช่วงเวลา)', summary: [['Referral เก่า', `${list.length} เคส`], ['ใส่ Expense แล้ว', `${done.length} เคส`], ['ใส่สถานะแล้ว', `${list.filter((c) => legacyOf(c.id)?.status).length} เคส`], ['รวม', baht(done.reduce((a, c) => a + Number(legacyOf(c.id).amount || 0), 0))]], cols: ['วันที่', 'ผู้รับบริการ', 'Diagnosis', 'Expense', 'Follow-up'], rows: legacyRows(list) }; }
   if (id.startsWith('fu:') && k.fu) { const s = id.slice(3); const list = k.fu[s]; return { title: `Referral Follow-up · ${FU_LABEL[s === 'open' ? 'pending' : s]}`, sub: s === 'open' ? `ณ ${dateMedium(parseDay(st.to))}` : per, summary: [['จำนวน', `${list.length} เคส`]], cols: FU_COLS(), rows: fuRows(list) }; }
-  if (id === 'med:insp' && k.med) return { title: 'Inspection Completion', sub: per, summary: [['Card ครบกำหนด', `${k.med.due.length}`], ['เสร็จแล้ว', `${k.med.done.length}`], ['Procurement', `${k.med.procurement.length}`]], cols: ['Card', 'รอบ', 'ครบกำหนด', 'สถานะ', 'รายการ'], rows: taskRows([...k.med.due, ...k.med.procurement]) };
+  if (id === 'med:insp' && k.med) return { title: 'Inspection Completion', sub: per, summary: [['Card ครบกำหนด', `${k.med.due.length}`], ['เสร็จแล้ว', `${k.med.done.length}`], ['Procurement', `${k.med.procurement.length}`], ['Procurement ส่งตรงเวลา', `${k.med.procOnTime.length}/${k.med.procurement.length}`]], cols: ['Card', 'รอบ', 'ครบกำหนด', 'สถานะ', 'รายการ'], rows: taskRows([...k.med.due, ...k.med.procurement]) };
   if (id === 'med:stock' && k.disc) return { title: 'Stock Discrepancy', sub: per, summary: [['ตรวจ', `${k.disc.stock.length} รายการ`], ['ไม่ตรง', `${k.disc.stockCount}`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.stock, 'stock') };
   if (id === 'med:expiry' && k.disc) return { title: 'Expiry Discrepancy', sub: per, summary: [['ตรวจ', `${k.disc.expiry.length} รายการ`], ['ไม่ตรง', `${k.disc.expiryCount}`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.expiry, 'expiry') };
   if (id.startsWith('co:') && k.co) {

@@ -359,6 +359,11 @@
         if (exp < 0) lots = [{ id: `L${i}a`, lotNo: lotNo(0), expiry: ymd(daysFromToday(exp)), qty: 12 }, { id: `L${i}b`, lotNo: lotNo(1), expiry: ymd(daysFromToday(exp + 400)), qty: qty - 12 }];
         else if (i % 3 === 0 && qty > 20) { const a = Math.round(qty * 0.35); lots = [{ id: `L${i}a`, lotNo: lotNo(0), expiry: ymd(daysFromToday(exp)), qty: a }, { id: `L${i}b`, lotNo: lotNo(1), expiry: ymd(daysFromToday(exp + 240)), qty: qty - a }]; }
         const data = { name, type, unit, qty, expiry: lots[0].expiry, lots, usage, updateDate: Timestamp.fromDate(daysFromToday(-randInt(1, 20))), createdBy: MOCK_USER.displayName };
+        // ข้อมูลจัดซื้อ (ราคา/หน่วยสั่ง/ขนาดบรรจุ) — 5 รายการท้ายไม่มี ไว้ทดสอบยาที่ยังไม่ตั้งราคา
+        if (i < MEDICINES.length - 5) {
+            const tab = unit === 'เม็ด' || unit === 'แคปซูล';
+            data.purchase = { price: tab ? 10 + (i % 7) * 5 : 25 + (i % 5) * 15, packUnit: tab ? 'แผง' : unit, packSize: tab ? 10 : 1, orderName: '' };
+        }
         put(`medicine/${id}`, data);
         medByName[name] = data;
         // ประวัติการรับยาเข้าคลัง / จ่ายออก

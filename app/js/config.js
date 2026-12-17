@@ -33,6 +33,19 @@ export const EXPIRY_WARN_DAYS = 90;   // หมดอายุภายในก
 // Task 2 — งานยาใน Task Center
 export const QUARTERLY_INSPECTION_DAY = 23;              // สร้าง Quarterly Stock Inspection วันที่ 23 ของ มี.ค./มิ.ย./ก.ย./ธ.ค. (Due = สิ้นเดือน)
 export const PROCUREMENT_MONTHS = [1, 3, 5, 7, 9, 11];    // เดือนที่มีรอบจัดซื้อยา (สร้าง Card วันที่ 1 · Due = สิ้นเดือน)
+// รายชื่อ site ตั้งต้นของใบสั่งยา (ตามไฟล์ ขออนุมัติซื้อยา.xlsx) — แก้ได้ที่หน้าตั้งค่า เก็บใน taskMeta/procurement
+// id: a-z 0-9 - (ใช้เป็น key ใน Card ห้ามเปลี่ยนเมื่อมีข้อมูลแล้ว) · hq: site หลักที่มีสต็อก (มีได้ site เดียว)
+export const PROC_DEFAULT_SITES = [
+  { id: 'hdq', name: 'HDQ', hq: true },
+  { id: 'hangar-dmk', name: 'Hangar (DMK)' },
+  { id: 'a3-l-int', name: 'A3(L-INT)' },
+  { id: 'a3-l-dom', name: 'A3 (L-DOM)' },
+  { id: 'baoc', name: 'BAOC' },
+  { id: 'll-irr', name: 'LL & IRR' },
+  { id: 'dmkkk', name: 'DMKKK' },
+  { id: 'phuket', name: 'ภูเก็ต' },
+  { id: 'kingkaew', name: 'ช่างกิ่งแก้ว' },
+];
 
 // Safety Stock — คำนวณจากการจ่ายให้ผู้ป่วย + จ่ายให้สาขาอื่นย้อนหลัง (ไม่นับเบิกใช้ภายใน/ตัดหมดอายุ)
 export const SS_HISTORY_WEEKS = 52;      // ข้อมูลย้อนหลังกี่สัปดาห์

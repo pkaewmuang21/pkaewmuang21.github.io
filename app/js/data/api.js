@@ -198,8 +198,54 @@ function shapeMed(m) {
     active: m.active !== false, // inactive = ไม่แสดง/ไม่ใช้ที่ไหน (บันทึกการรักษา, Alert, ตรวจไตรมาส, จัดซื้อ) จนกว่าจะเปิดใช้ที่หน้าคลังยา
     qty: Number(m.qty) || 0,
     usage: Array.isArray(m.usage) ? m.usage : m.usage ? [m.usage] : [],
+    purchase: shapePurchase(m.purchase),
     ...shapeLots(m),
   };
+}
+
+/**
+ * ข้อมูลจัดซื้อของยา (medicine/{id}.purchase) — ยาที่ยังไม่ตั้ง = price null, packSize 1
+ *   price     : ราคาต่อหน่วยสั่ง (บาท) · null = ยังไม่มีราคา
+ *   packUnit  : หน่วยสั่ง เช่น แผง / ขวด / กล่อง ('' = ใช้หน่วยสต็อก)
+ *   packSize  : 1 หน่วยสั่ง = กี่หน่วยสต็อก (จำนวนเต็ม ≥ 1)
+ *   orderName : ชื่อในใบขออนุมัติ ('' = ใช้ชื่อยา)
+ *   seq       : ลำดับในใบสั่ง (จากไฟล์ Excel ที่นำเข้า) · null = เรียงตามชื่อ
+ */
+export function shapePurchase(p) {
+  const num = (v) => (v !== '' && v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+  const size = Number(p?.packSize);
+  return { price: num(p?.price), packUnit: String(p?.packUnit || '').trim(), packSize: Number.isInteger(size) && size >= 1 ? size : 1, orderName: String(p?.orderName || '').trim(), seq: num(p?.seq) };
+}
+/** ตั้งราคา / หน่วยสั่ง / ขนาดบรรจุ / ชื่อในใบสั่ง ของยา 1 รายการ (เขียนทั้งก้อน) */
+export async function updatePurchaseInfo(id, info, staff) {
+  const bad = (msg) => Object.assign(new Error(msg), { code: 'invalid' });
+  if (info.price !== '' && info.price != null && !(Number(info.price) >= 0)) throw bad('ราคาต้องเป็นตัวเลขไม่ติดลบ');
+  if (info.packSize !== '' && info.packSize != null && !(Number.isInteger(Number(info.packSize)) && Number(info.packSize) >= 1)) throw bad('ขนาดบรรจุต้องเป็นจำนวนเต็มตั้งแต่ 1');
+  const purchase = shapePurchase(info);
+  await db().collection('medicine').doc(id).update({ purchase, purchaseBy: staff.name, purchaseAt: FieldValue().serverTimestamp() });
+  medicinesMem = null;
+  return purchase;
+}
+/**
+ * เพิ่มยาใหม่ คงเหลือ 0 (field เดียวกับที่ระบบเดิมสร้าง) — ชื่อซ้ำกับยาที่มีอยู่ไม่ได้
+ * เพราะการตัดสต็อกตอนบันทึกการรักษาหายาจากชื่อ
+ */
+export async function addMedicine({ name, type = '', unit = '' }, staff) {
+  const n = String(name || '').trim();
+  if (!n) throw Object.assign(new Error('ต้องมีชื่อยา'), { code: 'invalid' });
+  const dup = await db().collection('medicine').where('name', '==', n).get();
+  if (!dup.empty) throw Object.assign(new Error(`มียาชื่อ "${n}" อยู่แล้ว`), { code: 'duplicate' });
+  const ref = await db().collection('medicine').add({
+    name: n, type: String(type || '').trim(), unit: String(unit || '').trim(), qty: 0, expiry: '', lots: [], usage: [],
+    active: true, updateDate: FieldValue().serverTimestamp(), createdBy: staff.name,
+  });
+  medicinesMem = null;
+  return ref.id;
+}
+/** ยา 1 รายการจาก Firestore (ไม่คำนวณ Safety Stock) — ใช้ตรวจ Lot ล่าสุดก่อนตัดสต็อก */
+export async function getMedicine(id) {
+  const s = await db().collection('medicine').doc(id).get();
+  return s.exists ? shapeMed({ id: s.id, ...s.data() }) : null;
 }
 
 /**
@@ -247,8 +293,9 @@ export async function deleteMedicine(id) {
  * รับยาเข้า / จ่ายยาออก: ปรับ Lot แล้วเพิ่ม transactions (field เดิม + lotId/lotNo/expiry)
  * type: 'receive' | 'dispense', subType: 'Receive' | 'Expire' | 'Distribute to Other site' | 'Internal Supplies Requisition'
  * รับเข้า: ระบุ lotNo + expiry (ตรงกับ Lot เดิม = เพิ่มเข้า Lot นั้น) · จ่ายออก: lotId (ว่าง = FEFO)
+ * note: หมายเหตุในประวัติ (ไม่บังคับ) เช่น รอบจัดซื้อ / ชื่อ site ที่จ่ายให้
  */
-export async function addMedicineTransaction(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '' }, staff) {
+export async function addMedicineTransaction(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '', note = '' }, staff) {
   let moves = [];
   const r = await mutateMed(id, (lots) => {
     if (type === 'receive') {
@@ -265,7 +312,7 @@ export async function addMedicineTransaction(id, { type, subType, qty, date, lot
     } else moves = fefoTake(lots, qty);
   });
   const createDate = fb().firebase.firestore.Timestamp.fromDate(new Date(date));
-  await Promise.all(moves.map((m) => txRef(id).add({ createdBy: staff.name, createDate, qty: m.qty, type, subType, lotId: m.lotId, lotNo: m.lotNo, expiry: m.expiry })));
+  await Promise.all(moves.map((m) => txRef(id).add({ createdBy: staff.name, createDate, qty: m.qty, type, subType, lotId: m.lotId, lotNo: m.lotNo, expiry: m.expiry, ...(note ? { note } : {}) })));
   return r.after;
 }
 

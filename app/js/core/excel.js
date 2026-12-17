@@ -5,7 +5,7 @@ const LIBS = {
   ExcelJS: 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js',
   JSZip: 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
 };
-function need(name) {
+export function need(name) {
   if (window[name]) return Promise.resolve(window[name]);
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
@@ -115,7 +115,7 @@ async function injectDonut(buf, title, n) {
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
-function download(buf, filename) {
+export function download(buf, filename) {
   const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   Object.assign(document.createElement('a'), { href: url, download: filename }).click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);

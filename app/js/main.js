@@ -11,6 +11,10 @@ import reports from './views/reports.js';
 import inventory from './views/inventory.js';
 import tasks, { coordinationView } from './views/tasks.js';
 import dashboard from './views/dashboard.js';
+import procurementSettings from './views/procurement-settings.js';
+import procurement from './views/procurement.js';
+import procurementReceive from './views/procurement-receive.js';
+import procurementDistribute from './views/procurement-distribute.js';
 
 const root = document.getElementById('root');
 
@@ -22,6 +26,10 @@ defineRoute('reports', reports);
 defineRoute('inventory', inventory);
 defineRoute('coordination', coordinationView);
 defineRoute('dashboard', dashboard);
+defineRoute('procurement-settings', procurementSettings);
+defineRoute('procurement', procurement);
+defineRoute('procurement-receive', procurementReceive);
+defineRoute('procurement-distribute', procurementDistribute);
 
 function renderLogin(message = '') {
   root.innerHTML = String(html`

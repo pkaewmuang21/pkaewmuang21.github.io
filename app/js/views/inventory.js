@@ -2,7 +2,7 @@
 // ยา 1 รายการมีหลาย Lot (lots ในเอกสาร medicine) — รับเข้าระบุ Lot/วันหมดอายุ, จ่ายออกแบบ FEFO หรือเลือก Lot
 import { html, icon, $, $$, emptyState, skelLines, toast, busy, openLayer, confirmDialog } from '../core/ui.js';
 import { session } from '../core/session.js';
-import { setParams } from '../core/router.js';
+import { setParams, href } from '../core/router.js';
 import { dateShort, time, ymd, toDate } from '../core/format.js';
 import { medStatus } from '../core/clinical.js';
 import { systemColors, systemPill } from '../core/codes.js';
@@ -44,6 +44,7 @@ export default {
         <div class="page-head">
           <div><h1>คลังยา</h1><p data-sub>กำลังโหลด...</p></div>
           <div class="tools">
+            ${session.staff.isAdmin ? html`<a class="btn" href="${href('procurement-settings')}">${icon('list')}ราคา / ใบสั่งยา</a>` : ''}
             <button type="button" class="btn" data-tx="dispense">${icon('upload')}จ่ายออก</button>
             <button type="button" class="btn primary" data-tx="receive">${icon('download')}รับยาเข้า</button>
           </div>
@@ -80,6 +81,7 @@ async function load() {
     st.meds = await api.listMedicines({ refresh: true });
     st.loadedAt = new Date();
   } catch (e) { console.error(e); st.err = true; }
+  if (!$('[data-stats]', root)) return; // ออกจากหน้าไปก่อนโหลดเสร็จ
   renderAll();
 }
 function sync() { setParams({ f: st.f === 'all' ? '' : st.f, type: st.type, sort: st.sort === 'action' ? '' : st.sort, q: st.q }); }
@@ -557,11 +559,13 @@ async function toggleActive(m) {
 /** ปรับครั้งเดียว: ยาคงเหลือ 0 ที่ไม่เคยรับ/จ่ายเลย → เสนอให้ตั้งเป็น Inactive (ทำแล้ว/ข้ามแล้ว จะไม่ถามอีก) */
 async function checkMigration() {
   const box = $('[data-mig]', root);
+  if (!box) return;
   let list;
   try {
     if ((await api.getMigrations()).inactiveZeroStock) return;
     list = await api.findDormantMedicines();
   } catch (e) { console.error('migration', e); return; }
+  if (!box.isConnected) return; // ออกจากหน้าไปแล้ว
   if (!root.isConnected) return;
   const finish = async (ids, btn) => {
     busy(btn, true, 'กำลังบันทึก...');

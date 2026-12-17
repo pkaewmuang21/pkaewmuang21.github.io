@@ -93,7 +93,9 @@ export function medication(tasks, from, to) {
   const p = tasks.filter((t) => t.type === 'procurement' && inRange(t.dueDate, from, to));
   const due = [...q, ...a];
   const done = due.filter((t) => t.status === 'completed');
-  return { quarterly: q, alert: a, procurement: p, due, done, rate: due.length ? r2((done.length / due.length) * 100) : null };
+  // Procurement เสร็จตอน "ส่งให้ฝ่ายจัดซื้อ" (sentAt) · ตรงเวลา = ส่งภายใน Due Date
+  const procOnTime = p.filter((t) => t.sentAt && tsDay(t.sentAt) <= t.dueDate);
+  return { quarterly: q, alert: a, procurement: p, procOnTime, due, done, rate: due.length ? r2((done.length / due.length) * 100) : null };
 }
 
 /** รายการยาที่ตรวจ (ตามวันที่ตรวจ) — Stock และ Expiry แยกกัน · ยา 1 ตัวต่อ Card นับครั้งเดียว */
