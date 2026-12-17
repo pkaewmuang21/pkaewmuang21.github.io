@@ -79,7 +79,7 @@ export function currentAlerts(meds) {
     for (const l of m.lots || []) {
       if (!(l.qty > 0) || !l.expiry) continue;
       const d = daysTo(l.expiry);
-      if (d !== null && d <= EXPIRY_WARN_DAYS) out.push({ key: `exp:${m.id}:${l.id}`, kind: 'exp', medId: m.id, name: m.name || '', unit: m.unit || '', qty: l.qty, lotId: l.id, lotNo: l.lotNo || '', expiry: l.expiry });
+      if (d !== null && d <= EXPIRY_WARN_DAYS) out.push({ key: `exp:${m.id}:${l.id}`, kind: 'exp', medId: m.id, name: m.name || '', unit: m.unit || '', qty: l.qty, lotId: l.id, lotNo: l.lotNo || '', expiry: l.expiry, rop: m.reorder?.rop ?? LOW_STOCK });
     }
   }
   return out;
@@ -285,8 +285,9 @@ export function quarterlyStats(t) {
 /* ---------------- Alert: Decision ---------------- */
 /** decision: 'include' | 'exclude' — รายการที่ถูกดึงไปรอบจัดซื้อแล้วเปลี่ยนไม่ได้ */
 export async function decideAlert(taskId, key, decision, staff) {
+  const keys = new Set([].concat(key)); // key เดียว หรือหลาย key (Near Expiry หลาย Lot ของยาเดียวกัน)
   const r = await updateItems(taskId, (items) => items.map((i) => {
-    if (i.key !== key) return i;
+    if (!keys.has(i.key)) return i;
     if (i.procId) throw fail('locked', 'รายการนี้อยู่ในรอบจัดซื้อแล้ว');
     return { ...i, decision, at: nowIso(), by: staff.name };
   }), staff);

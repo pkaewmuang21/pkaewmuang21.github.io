@@ -355,42 +355,74 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
 }
 
 /* ---------------- Alert ---------------- */
+/** จุดสั่งซื้อของรายการ Near Expiry — Card เก่าไม่ได้เก็บไว้ จึงอ่านจากข้อมูลยาปัจจุบัน */
+const expRop = (i) => i.rop ?? medById(i.medId)?.reorder?.rop ?? null;
+/** รายละเอียด Near Expiry ของยา 1 ตัว (lots = รายการทุก Lot ของยานั้น): 1 Lot 1 บรรทัด · คงเหลือรวม · หักทุก Lot แล้วเทียบจุดสั่งซื้อ */
+function expLine(lots) {
+  const i = lots[0], total = medById(i.medId)?.qty, rop = expRop(i);
+  const lotLines = lots.map((l) => html`<span style="color:var(--warn);font-weight:600">${lotLabel(l)} · หมดอายุ ${dateShort(l.expiry)} · จำนวน ${num(l.qty)} ${l.unit}</span>`);
+  const parts = [];
+  if (total != null) parts.push(`คงเหลือ ${num(total)} ${i.unit}`);
+  if (rop != null) parts.push(`จุดสั่งซื้อ ${num(rop)}`);
+  const line = html`${lotLines.map((l, k) => (k ? html`<br>${l}` : l))}${parts.length ? html`<br>${parts.join(' · ')}` : ''}`;
+  if (total == null || rop == null) return line;
+  const expQty = lots.reduce((s, l) => s + (l.qty || 0), 0);
+  const left = Math.max(0, total - expQty), below = left <= rop;
+  return html`${line}<br>หักที่หมดอายุแล้วเหลือ ${num(left)} ${i.unit} <span class="pill ${below ? 'warn' : 'ok'}">${below ? 'ต่ำกว่าจุดสั่งซื้อ' : 'สูงกว่าจุดสั่งซื้อ'}</span>`;
+}
+/** รวมรายการ Near Expiry ของยาเดียวกันเป็นแถวเดียว (Low Stock มีแถวเดียวต่อยาอยู่แล้ว) */
+function alertRows(list, kind) {
+  if (kind !== 'exp') return list.map((i) => ({ ...i, keys: [i.key], lots: [i] }));
+  const by = new Map();
+  list.forEach((i) => { if (!by.has(i.medId)) by.set(i.medId, []); by.get(i.medId).push(i); });
+  return [...by.values()].map((lots) => {
+    const decs = new Set(lots.map((l) => l.decision || ''));
+    const last = lots.filter((l) => l.at).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    return { ...lots[0], keys: lots.map((l) => l.key), lots,
+      decision: decs.size === 1 ? lots[0].decision : undefined,
+      by: last?.by, at: last?.at, procId: lots.find((l) => l.procId)?.procId };
+  });
+}
 function alertBody(body, t, ctx) {
   const closed = t.status !== 'pending';
   const items = t.items || [];
   const sec = (kind, title, ic) => {
     const list = items.filter((i) => i.kind === kind);
     if (!list.length) return '';
-    return html`<div class="al-sec"><h3>${icon(ic, 'sm')}${title} <span class="muted">${list.length}</span></h3>${list.map((i) => html`
+    const rows = alertRows(list, kind);
+    return html`<div class="al-sec"><h3>${icon(ic, 'sm')}${title} <span class="muted">${rows.length}</span></h3>${rows.map((i) => html`
       <div class="al-row">
         <div style="min-width:0">
           <div style="font-weight:500">${i.name}</div>
-          <div class="small muted num">${kind === 'low' ? `คงเหลือ ${num(i.qty)} ${i.unit} (ตอนแจ้งเตือน)${i.rop != null ? ` · จุดสั่งซื้อ ${num(i.rop)}` : ''}` : `${lotLabel(i)} · หมดอายุ ${dateShort(i.expiry)} · ${num(i.qty)} ${i.unit}`}</div>
+          <div class="small muted num">${kind === 'low' ? `คงเหลือ ${num(i.qty)} ${i.unit} (ตอนแจ้งเตือน)${i.rop != null ? ` · จุดสั่งซื้อ ${num(i.rop)}` : ''}` : expLine(i.lots)}</div>
           ${i.decision ? html`<div class="small muted">${i.by} · ${dateShort(i.at)} ${time(i.at)}${i.procId ? ' · อยู่ในรอบจัดซื้อแล้ว' : ''}</div>` : ''}
         </div>
         ${closed || i.procId
           ? html`<span class="pill ${i.decision === 'include' ? 'info' : ''}">${i.decision === 'include' ? 'Include in Next Procurement' : 'Do Not Include'}</span>`
           : html`<div class="tk-seg two" role="radiogroup" aria-label="Decision ${i.name}">
-              <button type="button" role="radio" data-dec="include" data-key="${i.key}" class="${i.decision === 'include' ? 'on' : ''}" aria-checked="${i.decision === 'include'}">Include in Next Procurement</button>
-              <button type="button" role="radio" data-dec="exclude" data-key="${i.key}" class="${i.decision === 'exclude' ? 'on' : ''}" aria-checked="${i.decision === 'exclude'}">Do Not Include</button></div>`}
+              <button type="button" role="radio" data-dec="include" data-key="${i.keys.join('|')}" class="${i.decision === 'include' ? 'on' : ''}" aria-checked="${i.decision === 'include'}">Include in Next Procurement</button>
+              <button type="button" role="radio" data-dec="exclude" data-key="${i.keys.join('|')}" class="${i.decision === 'exclude' ? 'on' : ''}" aria-checked="${i.decision === 'exclude'}">Do Not Include</button></div>`}
       </div>`)}</div>`;
   };
-  body.innerHTML = String(html`
+  const draw = () => { body.innerHTML = String(html`
     <div class="pb al-list">
       ${closed ? '' : html`<span class="hint">ตรวจ Stock / Lot จริงแล้วเลือก Decision ทีละรายการ — ระบบบันทึกทันที · ครบทุกรายการ Card ปิดเป็น Completed อัตโนมัติ</span>`}
       ${sec('low', 'Low Stock', 'bars')}
       ${sec('exp', 'Near Expiry', 'calendar')}
     </div>
-    ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>` : ''}`);
+    ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>` : ''}`); };
+  draw();
+  // คงเหลือรวม / จุดสั่งซื้อ อ่านจากคลังยา — หน้านี้อาจเปิดก่อนโหลดคลังยา
+  if (!meds) loadMeds(false).then(() => { if (body.isConnected) draw(); }).catch(() => {});
   let saving = false;
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-dec]'); if (!b || saving) return;
-    const it = items.find((i) => i.key === b.dataset.key);
-    if (it?.decision === b.dataset.dec) return;
+    const keys = b.dataset.key.split('|');
+    if (keys.every((k) => items.find((i) => i.key === k)?.decision === b.dataset.dec)) return;
     saving = true;
     b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
     try {
-      const r = await mt.decideAlert(t.id, b.dataset.key, b.dataset.dec, session.staff);
+      const r = await mt.decideAlert(t.id, keys, b.dataset.dec, session.staff);
       if (r.done) toast('ตัดสินใจครบทุกรายการ', 'ปิด Card เป็น Completed แล้ว');
     } catch (err) { console.error(err); toast('บันทึกไม่สำเร็จ', errMsg(err), 'err', 6000); ctx.rerender(); }
     saving = false;
