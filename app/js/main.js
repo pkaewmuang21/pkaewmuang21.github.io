@@ -1,5 +1,5 @@
 // จุดเริ่มของแอป
-import { initFirebase } from './core/firebase.js';
+import { initFirebase, warmFunctions } from './core/firebase.js';
 import { watchAuth, loginWithGoogle } from './core/session.js';
 import { defineRoute, onRoute, startRouter } from './core/router.js';
 import { html, icon, busy, toast } from './core/ui.js';
@@ -59,6 +59,7 @@ async function boot() {
     root.innerHTML = String(html`<div class="boot"><div class="empty err"><div class="ill">${icon('wifiOff', 'xl')}</div><h3>เชื่อมต่อระบบไม่สำเร็จ</h3><p>ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</p><button class="btn" onclick="location.reload()">${icon('refresh')}ลองอีกครั้ง</button></div></div>`);
     return;
   }
+  warmFunctions();
   watchAuth((state) => {
     if (state === 'in') {
       if (started) return;

@@ -74,7 +74,8 @@ function mount(el, params, mode) {
       const b = e.target.closest('[data-id]'); if (b) select(b.dataset.id);
       if (e.target.closest('[data-retry]')) retryTasks();
     });
-    api.getEmployees().then((list) => { st.emp = new Map(list.map((x) => [x.id, x])); render(); }).catch((e) => console.error('employees', e));
+    const setEmp = (list) => { st.emp = new Map(list.map((x) => [x.id, x])); if (root?.isConnected) render(); };
+    api.getEmployees({ onPartial: setEmp }).then(setEmp).catch((e) => console.error('employees', e));
     const off = onTasks((s) => { st.items = s.items; st.err = s.err; st.medErr = s.medErr; st.coErr = s.coErr; computeDue().then(render); render(); });
     cleanup.push(off);
 }

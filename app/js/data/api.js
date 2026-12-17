@@ -1,6 +1,6 @@
 // ชั้นข้อมูล: ทุกการอ่าน/เขียน Firestore อยู่ที่นี่ (โครงสร้าง collection/field เหมือนระบบเดิม)
 import { fb } from '../core/firebase.js';
-import { getCrypto, setCrypto, loadEmployeesCache, saveEmployeesCache } from './cache.js';
+import { getCrypto, getCryptoMany, setCrypto, loadEmployeesCache, saveEmployeesCache } from './cache.js';
 import { lotsOf, aggregate, fefoTake, shapeLots, sumQty, newLotId } from '../core/lots.js';
 import { weeklyUsage, reorderOf } from '../core/safety-stock.js';
 
@@ -58,18 +58,40 @@ function shapeEmployee(raw, cn) {
   };
 }
 
-/** รายชื่อพนักงานทั้งหมดพร้อม CN ที่ถอดรหัสแล้ว (cache ใน IndexedDB 1 วันเหมือนระบบเดิม) */
-export async function getEmployees({ refresh = false } = {}) {
-  if (employeesMem && !refresh) return employeesMem;
+/**
+ * รายชื่อพนักงานทั้งหมดพร้อม CN ที่ถอดรหัสแล้ว (cache รายชื่อใน IndexedDB 1 วันเหมือนระบบเดิม)
+ * onPartial(list): เรียกทันทีเมื่อได้รายชื่อ + CN ที่มีใน cache แล้ว ถ้ายังต้องถอดรหัสบางคนผ่าน Cloud Functions
+ *   คนที่ยังไม่ได้ CN มี cn = null · เมื่อถอดเสร็จจะเติม cn ใน object เดิม แล้ว promise นี้ resolve เป็น array เดิม
+ * เรียกพร้อมกันหลายหน้า = ใช้การโหลดเดียวกัน (ไม่ถอดรหัสซ้ำ)
+ */
+let employeesLoading = null, employeesPartial = null;
+const partialSubs = new Set();
+export function getEmployees({ refresh = false, onPartial } = {}) {
+  if (employeesMem && !refresh) return Promise.resolve(employeesMem);
+  if (onPartial) { partialSubs.add(onPartial); if (employeesPartial) onPartial(employeesPartial); }
+  if (!employeesLoading || refresh) {
+    const p = loadEmployees(refresh).finally(() => { if (employeesLoading === p) { employeesLoading = null; employeesPartial = null; partialSubs.clear(); } });
+    employeesLoading = p;
+  }
+  return employeesLoading;
+}
+async function loadEmployees(refresh) {
   let raw = refresh ? null : await loadEmployeesCache();
   if (!raw) {
     const snap = await db().collection('employees').get();
     raw = snap.docs.map((d) => ({ id: d.id, ...d.data(), timestamp: Date.now() }));
     await saveEmployeesCache(raw);
   }
-  const cns = await Promise.all(raw.map((e) => decryptCN(e.employeeId).catch(() => '')));
-  employeesMem = raw.map((e, i) => shapeEmployee(e, cns[i]));
-  return employeesMem;
+  const cached = await getCryptoMany(raw.filter((e) => e.employeeId).map((e) => `dec_${e.employeeId}`));
+  const list = raw.map((e) => shapeEmployee(e, !e.employeeId ? '' : cached.get(`dec_${e.employeeId}`) ?? null));
+  const missing = list.filter((e) => e.cn === null);
+  if (missing.length) {
+    employeesPartial = list;
+    partialSubs.forEach((fn) => { try { fn(list); } catch (e) { console.error(e); } });
+    await Promise.all(missing.map(async (e) => { e.cn = await decryptCN(e.employeeId).catch(() => ''); }));
+  }
+  employeesMem = list;
+  return list;
 }
 
 export async function getEmployee(id) {

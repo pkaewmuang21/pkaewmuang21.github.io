@@ -32,3 +32,14 @@ export const fb = () => {
   if (!ctx) throw new Error('Firebase ยังไม่ถูก init');
   return ctx;
 };
+
+/**
+ * ปลุก Cloud Function ถอดรหัส CN ตั้งแต่เปิดแอป (ระหว่าง login / ขอ token) ลดเวลารอ cold start ตอนโหลดรายชื่อพนักงาน
+ * ส่งคำขอเปล่าที่ไม่สนผล (อาจถูกปฏิเสธเพราะยังไม่ login หรือข้อมูลไม่ครบ — แค่ให้ instance ตื่น) · ไม่เกิน 1 ครั้ง / 15 นาที / browser
+ */
+export function warmFunctions() {
+  if (MODE === 'mock' || !ctx) return;
+  const KEY = 'fa_warm_at', now = Date.now();
+  try { if (now - Number(localStorage.getItem(KEY) || 0) < 15 * 60e3) return; localStorage.setItem(KEY, String(now)); } catch { /* ignore */ }
+  ctx.functions.httpsCallable('decryptText')({ encrypted: '' }).catch(() => {});
+}
