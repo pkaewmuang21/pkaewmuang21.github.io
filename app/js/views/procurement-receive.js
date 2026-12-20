@@ -5,7 +5,7 @@ import { html, icon, $, emptyState, skelLines, toast, busy, confirmDialog } from
 import { session } from '../core/session.js';
 import { href } from '../core/router.js';
 import { num, dateShort, time, toDate } from '../core/format.js';
-import { todayYmd } from '../core/lots.js';
+import { todayYmd, nextLotNo } from '../core/lots.js';
 import * as api from '../data/api.js';
 import * as mt from '../data/med-tasks.js';
 import { orderGroups } from '../core/procure-excel.js';
@@ -105,6 +105,9 @@ function render() {
   paintBar();
 }
 
+/** Lot No ที่จะรันให้บรรทัด k (เฉพาะบรรทัดที่เว้นว่าง นับต่อกันในยาเดียวกัน) */
+const autoLot = (m, lines, k) => nextLotNo(m.lots || [], lines.slice(0, k).filter((l) => !l.lotNo.trim()).length);
+
 function rowHtml(x) {
   const m = x.m, p = P(m), r = st.rows[m.id], u = m.unit || '';
   return html`<div class="po-row rc${r.on ? ' on' : ''}" data-med="${m.id}">
@@ -114,7 +117,7 @@ function rowHtml(x) {
     <div class="rc-lines">
       ${r.lines.map((l, k) => html`<div class="rc-line" data-k="${k}">
         <label class="po-f">จำนวน <input class="po-q" type="text" inputmode="numeric" value="${l.qty}" data-f="qty" aria-label="จำนวนรับ ${m.name} Lot ที่ ${k + 1} (${u})"><span class="u">${u}</span></label>
-        <input class="input rc-lot" value="${l.lotNo}" placeholder="Lot No." data-f="lotNo" aria-label="Lot No. ${m.name} Lot ที่ ${k + 1}">
+        <input class="input rc-lot" value="${l.lotNo}" placeholder="อัตโนมัติ: ${autoLot(m, r.lines, k)}" title="เว้นว่าง = รันเลข Lot อัตโนมัติ" data-f="lotNo" aria-label="Lot No. ${m.name} Lot ที่ ${k + 1}">
         <input class="input rc-exp" type="date" value="${l.expiry}" data-f="expiry" aria-label="วันหมดอายุ ${m.name} Lot ที่ ${k + 1}">
         ${r.lines.length > 1 ? html`<button type="button" class="btn icon sm ghost" aria-label="ลบ Lot ที่ ${k + 1}" data-del="${k}">${icon('x', 'sm')}</button>` : ''}
       </div>`)}
@@ -143,11 +146,10 @@ function collect() {
       const tag = `${x.m.name}${r.lines.length > 1 ? ` (Lot ที่ ${k + 1})` : ''}`;
       const q = Number(l.qty);
       if (!(Number.isInteger(q) && q > 0)) errs.push(`${tag}: จำนวนต้องเป็นจำนวนเต็มมากกว่า 0`);
-      if (!l.lotNo.trim()) errs.push(`${tag}: ยังไม่กรอก Lot No.`);
       if (!l.expiry) errs.push(`${tag}: ยังไม่กรอกวันหมดอายุ`);
       else if (l.expiry <= today) errs.push(`${tag}: วันหมดอายุต้องหลังวันนี้`);
       sum += q || 0;
-      lines.push({ medId: x.m.id, qty: q, lotNo: l.lotNo.trim(), expiry: l.expiry });
+      lines.push({ medId: x.m.id, qty: q, lotNo: l.lotNo.trim(), auto: l.lotNo.trim() ? '' : autoLot(x.m, r.lines, k), expiry: l.expiry });
     });
     if (sum > x.left) over.push(`${x.m.name} (${num(sum)} / ค้าง ${num(x.left)})`);
   }
@@ -199,7 +201,7 @@ async function confirm() {
   const medN = new Set(lines.map((l) => l.medId)).size;
   const ok = await confirmDialog({
     title: `รับยาเข้าสต็อก HDQ ${medN} รายการ?`,
-    message: lines.map((l) => { const m = st.byId.get(l.medId); return `• ${m.name} ${num(l.qty)} ${m.unit || ''} · Lot ${l.lotNo} · หมดอายุ ${l.expiry}`; }).join('\n') + (over.length ? `\n\nรับเกินที่ค้าง: ${over.join(', ')}` : ''),
+    message: lines.map((l) => { const m = st.byId.get(l.medId); return `• ${m.name} ${num(l.qty)} ${m.unit || ''} · Lot ${l.lotNo || `${l.auto} (อัตโนมัติ)`} · หมดอายุ ${l.expiry}`; }).join('\n') + (over.length ? `\n\nรับเกินที่ค้าง: ${over.join(', ')}` : ''),
     okText: 'ยืนยัน รับเข้าสต็อก',
   });
   if (!ok) return;

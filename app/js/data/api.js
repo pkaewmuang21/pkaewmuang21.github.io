@@ -1,7 +1,7 @@
 // ชั้นข้อมูล: ทุกการอ่าน/เขียน Firestore อยู่ที่นี่ (โครงสร้าง collection/field เหมือนระบบเดิม)
 import { fb } from '../core/firebase.js';
 import { getCrypto, getCryptoMany, setCrypto, loadEmployeesCache, saveEmployeesCache } from './cache.js';
-import { lotsOf, aggregate, fefoTake, shapeLots, sumQty, newLotId } from '../core/lots.js';
+import { lotsOf, aggregate, fefoTake, shapeLots, sumQty, newLotId, nextLotNo } from '../core/lots.js';
 import { weeklyUsage, reorderOf } from '../core/safety-stock.js';
 
 const db = () => fb().db;
@@ -317,10 +317,16 @@ export async function deleteMedicine(id) {
  * รับเข้า: ระบุ lotNo + expiry (ตรงกับ Lot เดิม = เพิ่มเข้า Lot นั้น) · จ่ายออก: lotId (ว่าง = FEFO)
  * note: หมายเหตุในประวัติ (ไม่บังคับ) เช่น รอบจัดซื้อ / ชื่อ site ที่จ่ายให้
  */
-export async function addMedicineTransaction(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '', note = '' }, staff) {
+export async function addMedicineTransaction(id, tx, staff) {
+  return (await addMedicineTx(id, tx, staff)).after;
+}
+/** เหมือน addMedicineTransaction แต่คืน { after, moves: [{ lotId, lotNo, expiry, qty }] } (รู้ Lot No ที่รันให้) */
+export async function addMedicineTx(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '', note = '' }, staff) {
   let moves = [];
   const r = await mutateMed(id, (lots) => {
     if (type === 'receive') {
+      // ไม่กรอก Lot No → รันเลขต่อจาก Lot ที่มี (01, 02, …) เป็น Lot ใหม่เสมอ
+      if (!String(lotNo || '').trim()) lotNo = nextLotNo(lots);
       let lot = lots.find((l) => (l.lotNo || '') === (lotNo || '') && l.expiry === expiry);
       if (!lot) { lot = { id: newLotId(), lotNo, expiry, qty: 0 }; lots.push(lot); }
       lot.qty += qty;
@@ -335,7 +341,7 @@ export async function addMedicineTransaction(id, { type, subType, qty, date, lot
   });
   const createDate = fb().firebase.firestore.Timestamp.fromDate(new Date(date));
   await Promise.all(moves.map((m) => txRef(id).add({ createdBy: staff.name, createDate, qty: m.qty, type, subType, lotId: m.lotId, lotNo: m.lotNo, expiry: m.expiry, ...(note ? { note } : {}) })));
-  return r.after;
+  return { after: r.after, moves };
 }
 
 /**
@@ -366,9 +372,10 @@ export async function updateLot(id, lotId, { lotNo, expiry, qty }, staff, reason
 /** เพิ่ม Lot ที่พบจริงแต่ไม่มีในระบบ (เช่น จากการตรวจนับ) — บันทึกประวัติเป็น adjust-in */
 export async function addLot(id, { lotNo, expiry, qty }, staff, reason = 'ปรับยอด') {
   const lotId = newLotId();
-  const r = await mutateMed(id, (lots) => { lots.push({ id: lotId, lotNo, expiry, qty }); });
+  // ไม่กรอก Lot No → รันเลขต่อจาก Lot ที่มี
+  const r = await mutateMed(id, (lots) => { lotNo = String(lotNo || '').trim() || nextLotNo(lots); lots.push({ id: lotId, lotNo, expiry, qty }); });
   if (qty) await txRef(id).add({ createdBy: staff.name, createDate: fb().firebase.firestore.Timestamp.now(), qty, type: 'adjust-in', subType: reason, lotId, lotNo, expiry, from: 0, to: qty });
-  return { ...r, lotId };
+  return { ...r, lotId, lotNo };
 }
 
 /** เปิด/ปิดใช้งานยา (Inactive) */

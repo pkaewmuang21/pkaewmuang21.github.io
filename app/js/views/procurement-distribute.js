@@ -1,12 +1,15 @@
 // หน้า "จ่ายให้ site" ของรอบจัดซื้อที่ส่งแล้ว — #/procurement-distribute?id=procurement_YYYY-MM&site=<siteId>
 // ทุก site ในหน้าเดียว จัดกลุ่มตาม site · ส่งบางส่วนได้ · แถวที่ส่งครบแล้วล็อก
 //   ยาที่ซื้อ (ส่งต่อ) : ติ๊กว่าส่งแล้ว ไม่แตะสต็อก
-//   เบิกจาก HDQ        : ตัดสต็อก "Distribute to Other site" · Lot ตั้งต้น FEFO (ไม่ใช้ Lot หมดอายุ) เปลี่ยนเป็น Lot เดียวได้
+//   เบิกจาก HDQ        : ตัดสต็อก "Distribute to Other site" · Lot ตั้งต้น FEFO เปลี่ยนเป็น Lot เดียวได้
+//                        Lot ที่ยังไม่หมดอายุไม่พอ → ใช้ Lot ที่ระบบบันทึกว่าหมดอายุ แล้วจึงติดลบ (เบิกได้ แต่เตือน)
 // การแบ่ง Lot คิดต่อเนื่องทุกแถวที่ติ๊ก (ยาเดียวกันหลาย site ไม่นับสต็อกซ้ำ) แล้วส่ง Lot ที่คิดได้ไปตัดจริง
 import { html, icon, $, emptyState, skelLines, toast, busy, confirmDialog } from '../core/ui.js';
 import { session } from '../core/session.js';
 import { href, setParams } from '../core/router.js';
-import { num, dateShort, time, toDate } from '../core/format.js';
+import { num, dateShort, dateMedium, time, toDate } from '../core/format.js';
+import { daysTo } from '../core/clinical.js';
+import { EXPIRY_WARN_DAYS } from '../config.js';
 import { isExpiredLot } from '../core/lots.js';
 import * as api from '../data/api.js';
 import * as mt from '../data/med-tasks.js';
@@ -75,39 +78,59 @@ async function load() {
 
 const M = (id) => st.byId.get(id);
 const P = (id) => st.t.priceSnap?.[id] || M(id)?.purchase || {};
+/** จำนวนเบิก (หน่วยสต็อก) → " (= 3 แผง)" เมื่อใบสั่งเบิกเป็นหน่วยสั่งและขนาดบรรจุ > 1 */
+const packEq = (id, n) => { const p = P(id), size = p.packSize || 1; return st.t.hqUnit === 'pack' && size > 1 && p.packUnit ? ` (= ${num(n / size)} ${p.packUnit})` : ''; };
+const byExp = (a, b) => String(a.expiry || '9999').localeCompare(String(b.expiry || '9999'));
 /** Lot ที่จ่ายได้ (มีของ ไม่หมดอายุ) เรียงหมดอายุก่อน */
-const freshLots = (m) => (m?.lots || []).filter((l) => l.qty > 0 && !isExpiredLot(l)).sort((a, b) => String(a.expiry || '9999').localeCompare(String(b.expiry || '9999')));
+const freshLots = (m) => (m?.lots || []).filter((l) => l.qty > 0 && !isExpiredLot(l)).sort(byExp);
+/** Lot ที่มีของแต่ระบบบันทึกว่าหมดอายุแล้ว — ใช้เมื่อ Lot ที่ยังไม่หมดอายุไม่พอ */
+const oldLots = (m) => (m?.lots || []).filter((l) => l.qty > 0 && isExpiredLot(l)).sort(byExp);
 
 /**
- * คิด Lot ของแถวเบิก HDQ ที่ติ๊กทั้งหมด (เรียงตามหน้าจอ) → { [key]: { take: [{ lotId, lotNo, expiry, qty }], err, before, after } }
+ * คิด Lot ของแถวเบิก HDQ ที่ติ๊กทั้งหมด (เรียงตามหน้าจอ) → { [key]: { take: [{ lotId, lotNo, expiry, qty, expired?, short? }], err, warn: [], before, after } }
+ * FEFO: Lot ที่ยังไม่หมดอายุก่อน → Lot ที่ระบบบันทึกว่าหมดอายุ (เตือนให้ตรวจของจริง) → ยังไม่พอ = ติดลบ (lotId '' · เตือน)
  */
 function allocate() {
-  const work = new Map(); // medId → lots (สำเนา)
+  const work = new Map(); // medId → { fresh, old } (สำเนา)
   const out = {};
+  const sum = (ls) => ls.reduce((a, l) => a + l.qty, 0);
+  const pick = (l, qty, extra = {}) => ({ lotId: l.id, lotNo: l.lotNo, expiry: l.expiry, qty, ...extra });
   for (const r of st.rows) {
     if (r.kind !== 'hq' || !r.left) continue;
     const s = st.sel[r.key];
     if (!s?.on) continue;
-    if (!work.has(r.medId)) work.set(r.medId, freshLots(M(r.medId)).map((l) => ({ ...l })));
-    const lots = work.get(r.medId);
-    const before = lots.reduce((a, l) => a + l.qty, 0);
+    const m = M(r.medId);
+    if (!work.has(r.medId)) work.set(r.medId, { fresh: freshLots(m).map((l) => ({ ...l })), old: oldLots(m).map((l) => ({ ...l })) });
+    const { fresh, old } = work.get(r.medId);
+    const before = sum(fresh) + sum(old);
     const q = Number(s.qty);
-    const res = { take: [], err: '', before, after: before };
+    const res = { take: [], err: '', warn: [], before, after: before };
     if (!(Number.isInteger(q) && q > 0)) res.err = 'จำนวนไม่ถูกต้อง';
     else if (s.lot) {
-      const lot = lots.find((l) => l.id === s.lot);
-      if (!lot || lot.qty < q) res.err = `Lot ${lot?.lotNo || '-'} เหลือ ${num(lot?.qty || 0)} ไม่พอ`;
-      else { lot.qty -= q; res.take.push({ lotId: lot.id, lotNo: lot.lotNo, expiry: lot.expiry, qty: q }); }
-    } else if (before < q) res.err = `สต็อกที่ยังไม่หมดอายุเหลือ ${num(before)} ไม่พอ`;
+      const lot = fresh.find((l) => l.id === s.lot);
+      if (!lot || lot.qty < q) res.err = `Lot ${lot?.lotNo || '-'} เหลือ ${num(lot?.qty || 0)} ไม่พอ — เลือก FEFO อัตโนมัติเพื่อเบิกจากหลาย Lot`;
+      else { lot.qty -= q; res.take.push(pick(lot, q)); }
+    } else if (!(m?.lots || []).length) res.err = 'ยานี้ยังไม่มี Lot ในระบบ — รับยาเข้าหรือเพิ่ม Lot ที่คลังยาก่อน';
     else {
       let need = q;
-      for (const l of lots) { if (!need) break; const x = Math.min(l.qty, need); if (!x) continue; l.qty -= x; need -= x; res.take.push({ lotId: l.id, lotNo: l.lotNo, expiry: l.expiry, qty: x }); }
+      for (const [ls, expired] of [[fresh, false], [old, true]]) {
+        for (const l of ls) { if (!need) break; const x = Math.min(l.qty, need); if (!x) continue; l.qty -= x; need -= x; res.take.push(pick(l, x, expired ? { expired: true } : {})); }
+      }
+      if (need) res.take.push({ lotId: '', lotNo: '', expiry: '', qty: need, short: true });
+      const ex = res.take.filter((x) => x.expired);
+      if (ex.length) res.warn.push(`ใช้ Lot ที่ระบบบันทึกว่าหมดอายุแล้ว (${ex.map(exp).join(', ')}) — ตรวจของจริงว่ายังไม่หมดอายุ`);
+      if (need) res.warn.push(`สต็อกในระบบไม่พอ ขาด ${num(need)} ${m?.unit || ''} — คงเหลือจะติดลบ ให้รับยาเข้า/ปรับยอดภายหลัง`);
     }
-    res.after = lots.reduce((a, l) => a + l.qty, 0);
+    // ใกล้หมดอายุ (ภายใน EXPIRY_WARN_DAYS วัน) — ใช้ได้ แต่เตือนพร้อมวันหมดอายุของ Lot
+    const near = res.take.filter((x) => !x.expired && !x.short && x.expiry && daysTo(x.expiry + 'T00:00') <= EXPIRY_WARN_DAYS);
+    if (near.length) res.warn.unshift(`ใกล้หมดอายุ: ${near.map((x) => `${exp(x)} (อีก ${daysTo(x.expiry + 'T00:00')} วัน)`).join(', ')}`);
+    res.after = sum(fresh) + sum(old) - (res.take.find((x) => x.short)?.qty || 0);
     out[r.key] = res;
   }
   return out;
 }
+const exp = (x) => `Lot ${x.lotNo || '-'} หมดอายุ ${dateMedium(x.expiry + 'T00:00')}`;
+const takeText = (a) => a.take.map((x) => (x.short ? `ติดลบ ×${num(x.qty)}` : `Lot ${x.lotNo || '-'}${x.expired ? ' (หมดอายุ)' : ''} ×${num(x.qty)}`)).join(' + ');
 
 function siteDone(s) { return st.rows.filter((r) => r.site.id === s.id).every((r) => !r.left); }
 
@@ -169,7 +192,7 @@ function rowHtml(r) {
   return html`<div class="po-row ds${s.on ? ' on' : ''}${wd ? ' wdrow' : ''}" data-key="${r.key}">
     ${st.open ? html`<label class="rc-pick"><input type="checkbox" data-on${s.on ? ' checked' : ''} aria-label="ส่ง ${m?.name} ให้ ${r.site.name}"></label>` : ''}
     <div class="po-name"><b>${m?.name || r.medId}</b>
-      <span class="small muted">${wd ? 'เบิกจาก HDQ' : 'ซื้อ'} ${num(r.need)} ${u}${r.done ? ` · ส่งแล้ว ${num(r.done)}` : ''}${wd ? ` · HDQ คงเหลือ ${num(m?.qty)} ${u}` : ''}</span></div>
+      <span class="small muted">${wd ? 'เบิกจาก HDQ' : 'ซื้อ'} ${num(r.need)} ${u}${wd ? packEq(r.medId, r.need) : ''}${r.done ? ` · ส่งแล้ว ${num(r.done)}` : ''}${wd ? ` · HDQ คงเหลือ ${num(m?.qty)} ${u}` : ''}</span></div>
     <label class="po-f${wd ? ' wd' : ''}">ส่ง <input class="po-q${wd ? ' wd' : ''}" type="text" inputmode="numeric" value="${s.qty}" data-qty aria-label="จำนวนส่ง ${m?.name} (${u})"${st.open ? '' : ' disabled'}><span class="u">${u}</span></label>
     ${wd ? html`<div class="ds-lot">
       <select class="input" data-lot aria-label="Lot ที่ตัด ${m?.name}">
@@ -197,14 +220,15 @@ function paint() {
     if (r.kind !== 'hq' || !r.left) continue;
     const el = root.querySelector(`[data-key="${r.key}"] [data-alloc]`); if (!el) continue;
     const a = alloc[r.key], u = M(r.medId)?.unit || '';
-    el.className = 'small' + (a?.err ? ' c-danger' : ' muted');
-    el.textContent = !a ? 'ติ๊กเพื่อคิด Lot' : a.err ? a.err : `${a.take.map((x) => `Lot ${x.lotNo || '-'} ×${num(x.qty)}`).join(' + ')} · คงเหลือ ${num(a.before)} → ${num(a.after)} ${u}`;
+    el.className = 'small' + (a?.err ? ' c-danger' : a?.warn.length ? ' c-warn' : ' muted');
+    el.textContent = !a ? 'ติ๊กเพื่อคิด Lot' : a.err ? a.err : `${takeText(a)} · คงเหลือ ${num(a.before)} → ${num(a.after)} ${u}${a.warn.length ? ` · ⚠ ${a.warn.join(' · ')}` : ''}`;
   }
   const bar = $('[data-bar]', root); if (!bar) return;
   const on = st.rows.filter((r) => r.left && st.sel[r.key]?.on);
   const bad = on.filter((r) => (r.kind === 'hq' ? alloc[r.key]?.err : !(Number.isInteger(Number(st.sel[r.key].qty)) && Number(st.sel[r.key].qty) > 0)));
   const siteN = new Set(on.map((r) => r.site.id)).size, cut = on.filter((r) => r.kind === 'hq').length;
-  $('[data-barmsg]', root).textContent = on.length ? `เลือก ${on.length} รายการ · ${siteN} site${cut ? ` · ตัดสต็อก ${cut} รายการ` : ''}${bad.length ? ` · มีปัญหา ${bad.length} รายการ` : ''}` : 'ติ๊กรายการที่จะส่งของจริง';
+  const warnN = on.filter((r) => r.kind === 'hq' && alloc[r.key]?.warn?.length).length;
+  $('[data-barmsg]', root).textContent = on.length ? `เลือก ${on.length} รายการ · ${siteN} site${cut ? ` · ตัดสต็อก ${cut} รายการ` : ''}${warnN ? ` · ⚠ เตือน ${warnN} รายการ` : ''}${bad.length ? ` · มีปัญหา ${bad.length} รายการ` : ''}` : 'ติ๊กรายการที่จะส่งของจริง';
   $('[data-confirm]', root).disabled = !on.length || bad.length > 0;
   // ช่องเลือกทั้ง site / ทั้งหมด
   for (const box of root.querySelectorAll('[data-allsite]')) { const rs = st.rows.filter((r) => r.left && r.site.id === box.dataset.allsite); box.checked = rs.length > 0 && rs.every((r) => st.sel[r.key].on); }
@@ -249,11 +273,11 @@ async function confirm() {
   const over = on.filter((r) => Number(st.sel[r.key].qty) > r.left);
   const bySite = new Map();
   for (const r of on) { if (!bySite.has(r.site.id)) bySite.set(r.site.id, []); bySite.get(r.site.id).push(r); }
-  const lineText = (r) => { const m = M(r.medId), q = Number(st.sel[r.key].qty); return r.kind === 'hq' ? `  เบิก ${m.name} ${num(q)} ${m.unit || ''} (${alloc[r.key].take.map((x) => `Lot ${x.lotNo || '-'} ×${x.qty}`).join(' + ')})` : `  ซื้อ ${m.name} ${num(q)} ${P(r.medId).packUnit || m.unit || ''}`; };
+  const lineText = (r) => { const m = M(r.medId), q = Number(st.sel[r.key].qty); return r.kind === 'hq' ? `  เบิก ${m.name} ${num(q)} ${m.unit || ''} (${takeText(alloc[r.key])})${alloc[r.key].warn.map((w) => `\n    ⚠ ${w}`).join('')}` : `  ซื้อ ${m.name} ${num(q)} ${P(r.medId).packUnit || m.unit || ''}`; };
   const ok = await confirmDialog({
     title: `จ่ายให้ ${bySite.size} site · ${on.length} รายการ?`,
     message: [...bySite.values()].map((rs) => `${rs[0].site.name}\n${rs.map(lineText).join('\n')}`).join('\n') + (over.length ? `\n\nส่งเกินที่ค้าง ${over.length} รายการ` : '') + (on.some((r) => r.kind === 'hq') ? '\n\nรายการเบิกจาก HDQ จะตัดสต็อกทันที' : ''),
-    okText: 'ยืนยัน ส่งของแล้ว',
+    okText: on.some((r) => alloc[r.key]?.warn?.length) ? 'รับทราบ ยืนยันส่งของแล้ว' : 'ยืนยัน ส่งของแล้ว',
   });
   if (!ok) return;
   const lines = on.map((r) => {

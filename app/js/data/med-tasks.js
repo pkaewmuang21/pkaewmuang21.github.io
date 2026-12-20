@@ -9,7 +9,6 @@ import { fb } from '../core/firebase.js';
 import { daysTo, medStatus } from '../core/clinical.js';
 import { suggestQty } from '../core/safety-stock.js';
 import { LOW_STOCK, EXPIRY_WARN_DAYS, QUARTERLY_INSPECTION_DAY, PROCUREMENT_MONTHS, PROC_DEFAULT_SITES } from '../config.js';
-import { fefoTake, isExpiredLot } from '../core/lots.js';
 import * as api from './api.js';
 
 const db = () => fb().db;
@@ -191,8 +190,8 @@ export async function saveStockCheck(taskId, medId, { lots, found = [] }, staff)
   for (const r of rows) if (r.diff) await api.updateLot(medId, r.lotId, { qty: r.actual }, staff, 'Quarterly Inspection');
   const added = [];
   for (const f of found) {
-    const { lotId } = await api.addLot(medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Quarterly Inspection');
-    added.push({ lotId, lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) });
+    const { lotId, lotNo } = await api.addLot(medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Quarterly Inspection');
+    added.push({ lotId, lotNo, expiry: f.expiry, qty: Number(f.qty) });
   }
   const stock = { at: nowIso(), by: staff.name, lots: rows, found: added, discrepancy: rows.some((r) => r.diff) || added.length > 0 };
   return updateItems(taskId, (items) => items.map((i) => (i.medId === medId ? { ...i, stock } : i)), staff);
@@ -248,8 +247,8 @@ export async function saveInspectionBatch(taskId, entries, staff) {
       const added = [];
       if (sRows) {
         for (const f of e.stock.found || []) {
-          const { lotId } = await api.addLot(e.medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Quarterly Inspection');
-          added.push({ lotId, lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) });
+          const { lotId, lotNo } = await api.addLot(e.medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Quarterly Inspection');
+          added.push({ lotId, lotNo, expiry: f.expiry, qty: Number(f.qty) });
         }
       }
       results[e.medId] = {
@@ -374,7 +373,8 @@ export async function saveProcurement(taskId, items, sent, staff) {
  * taskMeta/procurement = { sites: [{ id, name, hq }] } · ไม่มีเอกสาร = PROC_DEFAULT_SITES
  * Card (เพิ่มจากแบบเดิม)
  *   items[].qty    = จำนวนซื้อของ HDQ (หน่วยสั่ง) เหมือนเดิม
- *   items[].sites  = { [siteId]: { buy (หน่วยสั่ง), hq (เบิกจาก HDQ · หน่วยสต็อก) } } ของ site อื่น (ไม่มี HDQ)
+ *   items[].sites  = { [siteId]: { buy (หน่วยสั่ง), hq (เบิกจาก HDQ) } } ของ site อื่น (ไม่มี HDQ)
+ *   hqUnit 'pack'  = hq เป็นหน่วยสั่ง (ตั้งตอนบันทึกใบสั่งยา) → ตัดสต็อก hq × packSize · ไม่มี = Card ทดสอบรุ่นแรก hq เป็นหน่วยสต็อก
  *   ส่งแล้ว: status 'sent' + sitesSnap (รายชื่อ site ณ ตอนส่ง), priceSnap { [medId]: purchase ณ ตอนส่ง }
  *   received    = { [medId]: qty } รับเข้าสต็อก HDQ แล้ว (หน่วยสต็อก) · เป้า = qty × packSize
  *   distributed = { [siteId]: { [medId]: { buy, hq } } } ส่งให้ site แล้ว · buy ไม่แตะสต็อก · hq ตัดสต็อกแล้ว
@@ -424,10 +424,13 @@ function cleanItemSites(sites) {
   return out;
 }
 
+/** จำนวนเบิกจาก HDQ ที่ต้องตัดสต็อก (หน่วยสต็อก) ของค่า hq ใน Card */
+export const hqStockQty = (t, medId, hq) => (Number(hq) || 0) * (t.hqUnit === 'pack' ? t.priceSnap?.[medId]?.packSize || 1 : 1);
+
 /**
  * เป้าของ Card ที่ส่งแล้ว
  *   recv: { [medId]: หน่วยสต็อกที่ต้องรับเข้า HDQ } = qty × packSize (priceSnap)
- *   dist: { [siteId]: { [medId]: { buy, hq } } } ที่ต้องส่งให้ site (เฉพาะ site ใน sitesSnap ที่ไม่ใช่ HDQ)
+ *   dist: { [siteId]: { [medId]: { buy (หน่วยสั่ง), hq (หน่วยสต็อก = hqStockQty) } } } ที่ต้องส่งให้ site (เฉพาะ site ใน sitesSnap ที่ไม่ใช่ HDQ)
  */
 export function procTargets(t) {
   const others = (t.sitesSnap || []).filter((s) => !s.hq).map((s) => s.id);
@@ -437,7 +440,7 @@ export function procTargets(t) {
     const q = Number(i.qty) || 0;
     if (q > 0) recv[i.medId] = (recv[i.medId] || 0) + q * (t.priceSnap?.[i.medId]?.packSize || 1);
     for (const sid of others) {
-      const buy = Number(i.sites?.[sid]?.buy) || 0, hq = Number(i.sites?.[sid]?.hq) || 0;
+      const buy = Number(i.sites?.[sid]?.buy) || 0, hq = hqStockQty(t, i.medId, i.sites?.[sid]?.hq);
       if (!(buy > 0 || hq > 0)) continue;
       const cur = ((dist[sid] ||= {})[i.medId] ||= { buy: 0, hq: 0 });
       cur.buy += buy; cur.hq += hq;
@@ -474,7 +477,7 @@ export async function getTask(taskId) {
  * รวมกับรายการใน Card ภายใน transaction (รายการจาก Alert ที่เข้ามาระหว่างเปิดหน้าไม่หาย)
  *   ยาที่มีใน Card อยู่แล้ว → แก้ qty/sites · ล้างจนว่างและเพิ่มเอง (manual/rop) → เอาออก · จาก Alert → เก็บไว้ (qty ว่าง)
  *   ยาใหม่ที่มีจำนวน → เพิ่มเป็น manual
- * ตั้ง orderSheet = true (qty ของ Card นี้เป็นหน่วยสั่ง · Card เก่าเป็นหน่วยสต็อก)
+ * ตั้ง orderSheet = true (qty ของ Card นี้เป็นหน่วยสั่ง · Card เก่าเป็นหน่วยสต็อก) และ hqUnit = 'pack' (จำนวนเบิกจาก HDQ เป็นหน่วยสั่ง)
  */
 export async function saveOrderSheet(taskId, values, staff) {
   const ref = col().doc(taskId);
@@ -501,7 +504,7 @@ export async function saveOrderSheet(taskId, values, staff) {
       items.push({ id: `m_${medId}`, medId, name: m?.name || '', unit: m?.unit || '', qty, sites, note: '', reasons: [], source: 'manual', alertKeys: [] });
     }
     const clean = cleanProcItems(items);
-    tx.update(ref, { items: clean, orderSheet: true, updatedAt: ts(new Date()), updatedBy: staff.name });
+    tx.update(ref, { items: clean, orderSheet: true, hqUnit: 'pack', updatedAt: ts(new Date()), updatedBy: staff.name });
     return clean;
   });
 }
@@ -526,7 +529,7 @@ export async function sendProcurement(taskId, items, staff) {
     for (const m of meds) if (ids.has(m.id)) priceSnap[m.id] = { ...m.purchase };
     const now = new Date();
     const data = { items: clean, sitesSnap: sites, priceSnap, received: {}, distributed: {}, receiveLog: [], distributeLog: [] };
-    const done = procProgress(data).complete;
+    const done = procProgress({ ...cur, ...data }).complete;
     tx.update(ref, {
       ...data, orderSheet: true, updatedAt: ts(now), updatedBy: staff.name, sent: true, sentAt: ts(now), sentBy: staff.name,
       status: done ? 'completed' : TASK_SENT, ...(done ? { closedAt: ts(now), closedBy: staff.name } : {}),
@@ -560,7 +563,7 @@ async function updateSent(taskId, fn, staff) {
 const cardFail = (e, moved) => Object.assign(new Error(`ปรับสต็อกแล้ว ${moved.length} รายการ แต่บันทึกลง Card ไม่สำเร็จ: ${e.message}`), { code: 'card-not-updated', moved, cause: e });
 
 /**
- * รับยาเข้าสต็อก HDQ — lines: [{ medId, qty (หน่วยสต็อก), lotNo, expiry: 'YYYY-MM-DD' }]
+ * รับยาเข้าสต็อก HDQ — lines: [{ medId, qty (หน่วยสต็อก), lotNo (ว่าง = รันเลขอัตโนมัติ), expiry: 'YYYY-MM-DD' }]
  * รับบางส่วนได้ · รับเกินเป้าได้ (ของมาเกิน) · ตรวจทุกแถวก่อนเริ่ม แถวไหนผิดจะไม่บันทึกเลย
  * คืน { done, saved, failed: [{ medId, error }] }
  */
@@ -570,15 +573,14 @@ export async function receiveProcurement(taskId, lines, staff) {
   for (const l of lines) {
     if (!ids.has(l.medId)) throw fail('invalid', 'ยานี้ไม่อยู่ในใบสั่งยา');
     if (!(Number.isInteger(Number(l.qty)) && Number(l.qty) > 0)) throw fail('invalid', 'จำนวนรับต้องเป็นจำนวนเต็มมากกว่า 0');
-    if (!String(l.lotNo || '').trim()) throw fail('invalid', 'ต้องกรอก Lot No.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(l.expiry || '')) throw fail('invalid', 'ต้องกรอกวันหมดอายุ');
   }
   const moved = [], failed = [];
   for (const l of lines) {
-    const row = { medId: l.medId, qty: Number(l.qty), lotNo: String(l.lotNo).trim(), expiry: l.expiry };
+    const row = { medId: l.medId, qty: Number(l.qty), lotNo: String(l.lotNo || '').trim(), expiry: l.expiry };
     try {
-      await api.addMedicineTransaction(row.medId, { type: 'receive', subType: 'Receive', qty: row.qty, date: new Date(), lotNo: row.lotNo, expiry: row.expiry, note: `รอบจัดซื้อ ${t.period}` }, staff);
-      moved.push(row);
+      const r = await api.addMedicineTx(row.medId, { type: 'receive', subType: 'Receive', qty: row.qty, date: new Date(), lotNo: row.lotNo, expiry: row.expiry, note: `รอบจัดซื้อ ${t.period}` }, staff);
+      moved.push({ ...row, lotNo: r.moves[0]?.lotNo || row.lotNo });
     } catch (e) { console.error('receiveProcurement', row.medId, e); failed.push({ medId: row.medId, error: e.message }); }
   }
   if (!moved.length) return { done: false, saved: 0, failed };
@@ -596,9 +598,10 @@ export async function receiveProcurement(taskId, lines, staff) {
 /**
  * จ่ายให้ site — lines: [{ siteId, medId, buy?, hq?, lots?: [{ lotId, qty }] }]
  *   buy = ยาที่ซื้อให้ site (หน่วยสั่ง) ส่งต่อ ไม่แตะสต็อก
- *   hq  = เบิกจาก HDQ (หน่วยสต็อก) ตัดสต็อกเป็น "Distribute to Other site"
- *         lots ไม่ระบุ = FEFO (ไม่ใช้ Lot ที่หมดอายุแล้ว) · ระบุ = ผลรวมต้องเท่ากับ hq
- * สต็อกไม่พอ / Lot ไม่พอ → แถวนั้นไม่บันทึก (ไม่ยอมให้ติดลบ เพราะต้องมีของจริงให้ส่ง)
+ *   hq  = เบิกจาก HDQ (หน่วยสต็อก — หน้าจ่ายให้ site แปลงจากหน่วยสั่งแล้ว) ตัดสต็อกเป็น "Distribute to Other site"
+ *         lots ไม่ระบุ = FEFO (Lot ไม่หมดอายุก่อน → Lot ที่บันทึกว่าหมดอายุ → ติดลบ) · ระบุ = ผลรวมต้องเท่ากับ hq
+ *         lotId '' = ส่วนที่สต็อกในระบบไม่พอ → ตัดแบบ FEFO ให้ติดลบ (หน้าจอเตือนผู้ใช้ก่อนยืนยันแล้ว)
+ * Lot ที่ระบุแต่เหลือไม่พอ → แถวนั้นไม่บันทึก
  * คืน { done, saved, failed: [{ siteId, medId, error }] }
  */
 export async function distributeProcurement(taskId, lines, staff) {
@@ -624,21 +627,23 @@ export async function distributeProcurement(taskId, lines, staff) {
         const work = med.lots.map((l) => ({ ...l }));
         if (r.lots) {
           for (const x of r.lots) {
+            if (!x.lotId) { taken.push({ lotId: '', qty: x.qty }); continue; }
             const lot = work.find((l) => l.id === x.lotId);
             if (!lot) throw fail('no-lot', 'ไม่พบ Lot');
             if (x.qty > lot.qty) throw fail('over', `Lot ${lot.lotNo || '-'} เหลือ ${lot.qty} ไม่พอ`);
             lot.qty -= x.qty;
             taken.push({ lotId: lot.id, lotNo: lot.lotNo, expiry: lot.expiry, qty: x.qty });
           }
-        } else {
-          const avail = work.filter((l) => l.qty > 0 && !isExpiredLot(l)).reduce((s, l) => s + l.qty, 0);
-          if (avail < r.hq) throw fail('over', `สต็อกที่ยังไม่หมดอายุเหลือ ${avail} ไม่พอ`);
-          taken = fefoTake(work, r.hq, { allowExpired: false });
-        }
+        } else taken = [{ lotId: '', qty: r.hq }]; // ไม่ระบุ Lot → ตัด FEFO ตอนบันทึก
+        if (taken.some((x) => !x.lotId) && !work.length) throw fail('no-lot', 'ยานี้ยังไม่มี Lot ในระบบ');
         const note = `จ่ายให้ ${sites.get(r.siteId).name} · รอบจัดซื้อ ${t.period}`;
+        const log = [];
         for (const x of taken) {
+          // lotId '' → addMedicineTransaction ตัด FEFO (ไม่พอ = ติดลบที่ Lot หมดอายุช้าสุด) · บันทึก Lot ที่ตัดจริงใน log
           await api.addMedicineTransaction(r.medId, { type: 'dispense', subType: 'Distribute to Other site', qty: x.qty, date: new Date(), lotId: x.lotId, note }, staff);
+          log.push(x.lotId ? x : { lotId: '', lotNo: 'FEFO/ติดลบ', expiry: '', qty: x.qty });
         }
+        taken = log;
       }
       moved.push({ siteId: r.siteId, medId: r.medId, buy: r.buy, hq: r.hq, lots: taken });
     } catch (e) { console.error('distributeProcurement', r.siteId, r.medId, e); failed.push({ siteId: r.siteId, medId: r.medId, error: e.message }); }

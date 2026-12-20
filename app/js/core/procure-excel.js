@@ -86,7 +86,7 @@ export function orderSheetModel({ sites, groups, v, priceOf }) {
         const buy = Number(x.buy) || 0, hq = s.hq ? 0 : Number(x.hq) || 0;
         // ช่องเดียวต่อ site: ซื้อ = ตัวเลข · เบิกอย่างเดียว = "20S" · มีทั้งคู่ = ตัวเลขซื้อ + หมายเหตุจำนวนเบิก
         cells.push(buy || (hq ? `${hq}S` : null));
-        notes.push(buy && hq ? `เบิกจาก HDQ ${hq} ${m.unit || ''}`.trim() : null);
+        notes.push(buy && hq ? `เบิกจาก HDQ ${hq} ${p.packUnit || m.unit || ''}`.trim() : null);
       }
       const amount = totalBuy(Object.fromEntries(sites.map((s) => [s.id, row[s.id] || {}])));
       const price = p.price ?? null;

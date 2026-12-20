@@ -1,5 +1,5 @@
 // หน้า "ใบสั่งยา" ของรอบจัดซื้อ — #/procurement?id=procurement_YYYY-MM&view=site|matrix&site=<siteId>
-// กรอกจำนวนซื้อ (หน่วยสั่ง) และเบิกจาก HDQ (หน่วยสต็อก) ของทุก site · Export Excel ตามแบบไฟล์ขออนุมัติซื้อยา
+// กรอกจำนวนซื้อ และเบิกจาก HDQ ของทุก site เป็นหน่วยสั่งทั้งคู่ (เบิก → ตัดสต็อก × ขนาดบรรจุ ตอนจ่ายให้ site) · Export Excel ตามแบบไฟล์ขออนุมัติซื้อยา
 // บันทึกลง Card (tasks/{id}.items) ด้วย mt.saveOrderSheet() — การส่งให้ฝ่ายจัดซื้อยังทำที่ Task Center
 import { html, raw, icon, $, $$, emptyState, skelLines, toast, busy, confirmDialog } from '../core/ui.js';
 import { session } from '../core/session.js';
@@ -74,6 +74,15 @@ async function load() {
     }
     if (n) { st.notes.push(`จำนวนของ HDQ ${n} รายการ เดิมบันทึกเป็นหน่วยสต็อก แปลงเป็นหน่วยสั่งแล้ว (ปัดขึ้น)${st.ro ? '' : ' — ตรวจแล้วกดบันทึก'}`); if (!st.ro) st.dirty = true; }
   }
+  // จำนวนเบิกจาก HDQ ที่บันทึกก่อนเปลี่ยนเป็นหน่วยสั่ง (ไม่มี hqUnit) → แปลงเป็นหน่วยสั่ง (ปัดขึ้น) · ส่งแล้ว = แสดงตามจริง (หน่วยสต็อก)
+  if (t.hqUnit !== 'pack' && !st.ro) {
+    let n = 0;
+    for (const [medId, row] of Object.entries(st.v)) {
+      const size = priceOf(st.byId.get(medId)).packSize || 1;
+      for (const [sid, x] of Object.entries(row)) if (sid !== st.hq.id && x.hq && size > 1) { x.hq = Math.ceil(x.hq / size); n++; }
+    }
+    if (n) { st.notes.push(`จำนวนเบิกจาก HDQ ${n} ช่อง เดิมบันทึกเป็นหน่วยสต็อก แปลงเป็นหน่วยสั่งแล้ว (ปัดขึ้น) — ตรวจแล้วกดบันทึก`); st.dirty = true; }
+  }
   // รายการจาก Alert ที่ยังไม่มีจำนวน → เติมค่าแนะนำของ HDQ
   if (!st.ro) {
     let n = 0;
@@ -124,6 +133,12 @@ function shownGroups() {
     .filter((g) => g.meds.length);
 }
 const packText = (m) => { const p = priceOf(m); return `${p.packUnit || m.unit || '-'} 1x${p.packSize || 1}`; };
+const packUnit = (m) => priceOf(m).packUnit || m.unit || '';
+/** หน่วยของช่องเบิก: Card ใหม่ = หน่วยสั่ง · Card ที่ส่งไปก่อนเปลี่ยน (ไม่มี hqUnit) = หน่วยสต็อก */
+const hqPack = () => st.t.hqUnit === 'pack' || !st.ro;
+const hqUnitOf = (m) => (hqPack() ? packUnit(m) : m.unit || '');
+/** จำนวนเบิก → หน่วยสต็อก (ใช้เทียบกับคงเหลือ HDQ) */
+const hqToStock = (m, n) => (Number(n) || 0) * (hqPack() ? priceOf(m).packSize || 1 : 1);
 
 /* ---------------- render ---------------- */
 function renderPage() {
@@ -163,7 +178,7 @@ function renderPage() {
           ${st.types.map((x) => html`<option${x === st.type ? ' selected' : ''}>${x}</option>`)}
         </select>
         <label class="po-only"><input type="checkbox" data-only${st.only ? ' checked' : ''}>เฉพาะที่กรอกแล้ว</label>
-        <span class="po-legend"><span><i></i>ซื้อ (หน่วยสั่ง)</span><span><i class="wd"></i>เบิกจาก HDQ (หน่วยสต็อก · ไม่นับยอดเงิน)</span></span>
+        <span class="po-legend"><span><i></i>ซื้อ (หน่วยสั่ง)</span><span><i class="wd"></i>เบิกจาก HDQ (หน่วยสั่ง · ตัดสต็อก × ขนาดบรรจุ · ไม่นับยอดเงิน)</span></span>
       </div>
       <div data-body></div>
     </div>`);
@@ -225,7 +240,7 @@ function renderSiteView(box) {
               <div class="po-name"><b>${m.name}${m.active ? '' : html` <span class="pill">Inactive</span>`}</b>
                 <span class="small muted">${packText(m)} · ${p.price != null ? `฿${num(p.price)}/${p.packUnit || m.unit || ''}` : 'ยังไม่มีราคา'} · ${isHq ? 'คงเหลือ' : 'HDQ คงเหลือ'} ${num(hqm?.qty)} ${m.unit || ''}${sug ? ` · แนะนำ ${sug} ${p.packUnit || ''}` : ''}</span></div>
               <label class="po-f">ซื้อ ${qInput(m.id, site.id, 'buy', c.buy, `จำนวนซื้อ ${m.name} (${p.packUnit || m.unit || ''})`)}<span class="u">${p.packUnit || m.unit || ''}</span></label>
-              ${isHq ? '' : html`<label class="po-f wd">เบิกจาก HDQ ${qInput(m.id, site.id, 'hq', c.hq, `เบิกจาก HDQ ${m.name} (${m.unit || ''})`)}<span class="u">${m.unit || ''}</span></label>`}
+              ${isHq ? '' : html`<label class="po-f wd">เบิกจาก HDQ ${qInput(m.id, site.id, 'hq', c.hq, `เบิกจาก HDQ ${m.name} (${hqUnitOf(m)})`)}<span class="u">${hqUnitOf(m)}</span></label>`}
               <span class="po-money" data-money="${m.id}">${c.buy && p.price ? baht(c.buy * p.price) : '–'}</span>
             </div>`;
           })}`) : html`<div style="padding:24px">${emptyState({ ic: 'pill', title: st.q || st.only || st.type ? 'ไม่พบรายการตามตัวกรอง' : 'ยังไม่มียาในคลัง', cls: 'sm' })}</div>`}
@@ -263,12 +278,12 @@ function renderMatrix(box) {
         <tfoot><tr><th scope="row" class="nm">รวมต่อ site</th><td class="stk"></td>${st.sites.map((s) => html`<td data-foot="${s.id}">${footCell(s)}</td>`)}<td></td><td></td><td class="r b" data-ftotal>${baht(totals().total)}</td></tr></tfoot>
       </table>
     </div>
-    <p class="small muted">ช่องขาว = ซื้อ (หน่วยสั่ง) · ช่องชมพู = เบิกจาก HDQ (หน่วยสต็อก ไม่นับยอดเงิน · HDQ ไม่มีช่องเบิก) · Enter เลื่อนลง · Tab เลื่อนขวา</p>`);
+    <p class="small muted">ช่องขาว = ซื้อ (หน่วยสั่ง) · ช่องชมพู = เบิกจาก HDQ (หน่วยสั่ง ตัดสต็อก × ขนาดบรรจุ · ไม่นับยอดเงิน · HDQ ไม่มีช่องเบิก) · Enter เลื่อนลง · Tab เลื่อนขวา</p>`);
 }
-/** คงเหลือ HDQ (หน่วยสต็อก) + รวมเบิกของทุก site · เบิกเกินคงเหลือ = แดง */
+/** คงเหลือ HDQ (หน่วยสต็อก) + รวมเบิกของทุก site (แปลงเป็นหน่วยสต็อก) · เบิกเกินคงเหลือ = แดง */
 function stockCell(m) {
   const qty = Number(st.byId.get(m.id)?.qty) || 0;
-  const wd = st.sites.reduce((sum, s) => sum + (s.hq ? 0 : Number(cell(m.id, s.id).hq) || 0), 0);
+  const wd = st.sites.reduce((sum, s) => sum + (s.hq ? 0 : hqToStock(m, cell(m.id, s.id).hq)), 0);
   return html`<b class="${wd > qty ? 'over' : ''}">${num(qty)}</b><span class="small muted">${m.unit || ''}</span>${wd ? html`<span class="wd${wd > qty ? ' over' : ''}">${wd > qty ? `เบิก ${num(wd)} เกินคงเหลือ` : `เบิกรวม ${num(wd)}`}</span>` : ''}`;
 }
 function footCell(s) {

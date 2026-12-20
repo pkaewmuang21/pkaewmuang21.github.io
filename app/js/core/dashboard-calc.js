@@ -1,6 +1,7 @@
 // Dashboard — Business Rules (คำนวณล้วน ไม่แตะฐานข้อมูล) ใช้ร่วมกันทั้งหน้าจอและ PDF
 import { serviceOf, isReferral, esiOf } from './codes.js';
 import { toDate, ymd } from './format.js';
+import { normExpiry } from './lots.js';
 import { WORKSTREAMS, CO_STATUS, DASH_ACTIVITIES } from '../data/coord.js';
 
 export const day = (v) => String(v || '').slice(0, 10);
@@ -77,34 +78,60 @@ export function compare(cur, cmp, curHas, cmpHas) {
 }
 
 /* ---------------- Section 02 ---------------- */
-/** + Referral เก่าที่ใส่สถานะย้อนหลัง (referralExpenses.status) — นับตาม closedDate · เฉพาะที่ไม่มี Follow-up Card · ไม่นับเป็น Open */
-export function referralFollowup(followups, from, to, legacy = []) {
-  const fuIds = new Set(followups.map((f) => f.id));
-  const old = legacy.filter((x) => x.status && !fuIds.has(x.id))
-    .map((x) => ({ id: x.id, legacy: true, empId: x.empId, referralDate: day(x.visitDate), hospital: '', status: x.status, closedAt: x.closedDate, closedBy: x.closedBy || x.updatedBy, diagnosis: '', expense: x.amount, expenseStatus: x.amount === null || x.amount === undefined ? 'pending' : 'received' }));
-  const closedIn = (s) => [...followups, ...old].filter((f) => f.status === s && inRange(f.legacy ? f.closedAt : tsDay(f.closedAt), from, to));
-  const open = followups.filter((f) => f.referralDate <= to && (f.status === 'pending' || tsDay(f.closedAt) > to));
-  return { completed: closedIn('completed'), exception: closedIn('exception'), open };
+/**
+ * A. Referral Follow-up — ฐาน = Total Referrals ในงวด (บันทึกการรักษาที่ส่งต่อ ตามวันรับบริการ) · 1 Referral อยู่ได้กลุ่มเดียว ผลรวม = 100%
+ *   สถานะปัจจุบันจาก Follow-up Card (id = opdCardId) · ไม่มี Card → สถานะย้อนหลัง (referralExpenses.status) · ไม่มีทั้งคู่ = pending
+ * คืน { total, completed, exception, open } (open = pending)
+ */
+export function referralFollowupOf(referrals, followups, legacy = []) {
+  const fu = new Map(followups.map((f) => [f.id, f]));
+  const old = new Map(legacy.map((x) => [x.id, x]));
+  const out = { total: referrals.length, completed: [], exception: [], open: [] };
+  for (const c of referrals) {
+    const f = fu.get(c.id), x = old.get(c.id);
+    const row = f || { id: c.id, legacy: true, empId: c.empId, referralDate: day(c.visitDate), hospital: c.referral?.hospital || '', status: x?.status || 'pending', closedAt: x?.closedDate, closedBy: x?.closedBy || x?.updatedBy, diagnosis: '', expense: x?.amount ?? null, expenseStatus: x?.amount === null || x?.amount === undefined ? 'pending' : 'received' };
+    (row.status === 'completed' ? out.completed : row.status === 'exception' ? out.exception : out.open).push(row);
+  }
+  return out;
 }
 
 export function medication(tasks, from, to) {
-  const q = tasks.filter((t) => t.type === 'quarterly' && inRange(t.dueDate, from, to));
+  // Stock Inspection ของงวด = ครบกำหนดในงวด หรือปิดงานในงวด (งวดถึงวันนี้ยังไม่ถึง Due Date สิ้นเดือน แต่ตรวจเสร็จแล้วต้องนับ)
+  const q = tasks.filter((t) => t.type === 'quarterly' && (inRange(t.dueDate, from, to) || (t.status === 'completed' && inRange(tsDay(t.closedAt), from, to))));
   const a = tasks.filter((t) => t.type === 'alert' && inRange(tsDay(t.createdAt), from, to));
   const p = tasks.filter((t) => t.type === 'procurement' && inRange(t.dueDate, from, to));
-  const due = [...q, ...a];
+  const due = q; // Inspection Completion นับเฉพาะ Stock Inspection (quarterly) ที่ครบกำหนดในงวด
   const done = due.filter((t) => t.status === 'completed');
   // Procurement เสร็จตอน "ส่งให้ฝ่ายจัดซื้อ" (sentAt) · ตรงเวลา = ส่งภายใน Due Date
   const procOnTime = p.filter((t) => t.sentAt && tsDay(t.sentAt) <= t.dueDate);
   return { quarterly: q, alert: a, procurement: p, procOnTime, due, done, rate: due.length ? r2((done.length / due.length) * 100) : null };
 }
 
-/** รายการยาที่ตรวจ (ตามวันที่ตรวจ) — Stock และ Expiry แยกกัน · ยา 1 ตัวต่อ Card นับครั้งเดียว */
+/**
+ * ผลตรวจ Stock Inspection (ตามวันที่ตรวจ) — Stock และ Expiry แยกกัน · ยา 1 ตัวต่อ Card นับครั้งเดียว
+ *   Stock Discrepancy  : disc = ยาหมดตอนตรวจ (นับได้รวมทุก Lot + Lot ที่พบเพิ่ม = 0) · qty = จำนวนที่นับได้
+ *   Expiry Discrepancy : disc = มี Lot หมดอายุตอนตรวจ (วันหมดอายุหลังตรวจ ≤ วันที่ตรวจ และ Lot นั้นยังมีของ)
+ *                        expLots = Lot ที่หมดอายุ { lotNo, expiry, qty (null = ไม่ได้ตรวจ Stock) }
+ */
 export function discrepancy(tasks, from, to) {
   const s = [], e = [];
+  const n = (v) => Number(v) || 0;
   tasks.filter((t) => t.type === 'quarterly').forEach((t) => (t.items || []).forEach((i) => {
     const base = { taskId: t.id, period: t.period, name: i.name, medType: i.medType, unit: i.unit };
-    if (i.stock && inRange(day(i.stock.at), from, to)) s.push({ ...base, at: i.stock.at, by: i.stock.by, disc: !!i.stock.discrepancy, lots: i.stock.lots || [], found: i.stock.found || [] });
-    if (i.expiry && inRange(day(i.expiry.at), from, to)) e.push({ ...base, at: i.expiry.at, by: i.expiry.by, disc: !!i.expiry.discrepancy, lots: i.expiry.lots || [] });
+    const sLots = i.stock?.lots || [], found = i.stock?.found || [];
+    if (i.stock && inRange(day(i.stock.at), from, to)) {
+      const qty = sLots.reduce((a, l) => a + n(l.actual ?? l.sys), 0) + found.reduce((a, l) => a + n(l.qty), 0);
+      s.push({ ...base, at: i.stock.at, by: i.stock.by, disc: qty <= 0, qty, lots: sLots, found });
+    }
+    if (i.expiry && inRange(day(i.expiry.at), from, to)) {
+      const d = day(i.expiry.at);
+      const qtyOf = (lotId) => { const r = sLots.find((l) => l.lotId === lotId); return r ? n(r.actual ?? r.sys) : null; };
+      const expLots = (i.expiry.lots || [])
+        .map((l) => ({ lotNo: l.lotNo || '', expiry: normExpiry(l.actual || l.sys), qty: qtyOf(l.lotId) }))
+        .concat(found.map((l) => ({ lotNo: l.lotNo || '', expiry: normExpiry(l.expiry), qty: n(l.qty) })))
+        .filter((l) => l.expiry && l.expiry <= d && (l.qty === null || l.qty > 0));
+      e.push({ ...base, at: i.expiry.at, by: i.expiry.by, disc: expLots.length > 0, expLots, lots: i.expiry.lots || [] });
+    }
   }));
   const rate = (list) => (list.length ? r2((list.filter((x) => x.disc).length / list.length) * 100) : null);
   return { stock: s, expiry: e, stockCount: s.filter((x) => x.disc).length, expiryCount: e.filter((x) => x.disc).length, stockRate: rate(s), expiryRate: rate(e) };

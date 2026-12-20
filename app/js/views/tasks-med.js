@@ -183,7 +183,7 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
     }
     if (!sDone && !lock) {
       d.found.forEach((f, k) => rows.push({ cls: 'found', cells: html`
-        <td><input class="input mini" placeholder="Lot No ที่พบเพิ่ม" value="${f.lotNo}" data-f="${it.medId}|${k}|lotNo" aria-label="Lot No ที่พบเพิ่ม"></td>
+        <td><input class="input mini" placeholder="Lot No (ว่าง = รันเลข)" value="${f.lotNo}" data-f="${it.medId}|${k}|lotNo" aria-label="Lot No ที่พบเพิ่ม"></td>
         <td class="r gs muted">ไม่มี</td><td></td>
         <td><span class="unit-input mini"><input type="text" inputmode="numeric" placeholder="จำนวน" value="${f.qty}" data-f="${it.medId}|${k}|qty"><span>${unit}</span></span></td>
         <td class="ge muted">ไม่มี</td><td></td>

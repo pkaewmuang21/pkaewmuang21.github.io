@@ -9,7 +9,7 @@ import { systemColors, systemPill } from '../core/codes.js';
 import { EXPIRY_WARN_DAYS } from '../config.js';
 import * as api from '../data/api.js';
 import { refreshMedTasks } from '../data/med-tasks.js';
-import { isExpiredLot } from '../core/lots.js';
+import { isExpiredLot, nextLotNo } from '../core/lots.js';
 import { suggestQty } from '../core/safety-stock.js';
 import { SS_LEAD_TIME_WEEKS, SS_SERVICE_Z, SS_REVIEW_WEEKS, SS_HISTORY_WEEKS } from '../config.js';
 
@@ -375,7 +375,7 @@ function openTx({ type, med = null, subType = '', qty = '', lotId = '' }) {
           <select class="input" data-med ${med ? 'disabled' : ''}><option value="">-- เลือกยา --</option>${st.meds.filter((m) => m.active || m.id === med?.id).map((m) => html`<option value="${m.id}">${m.name} · คงเหลือ ${m.qty} ${m.unit || ''}</option>`)}</select>
         </label>
         <div class="g2" data-rec-lot>
-          <label class="field"><span class="label">Lot No</span><input class="input" data-lotno placeholder="ตามที่พิมพ์บนกล่อง" autocomplete="off"></label>
+          <label class="field"><span class="label">Lot No</span><input class="input" data-lotno placeholder="เว้นว่าง = รันเลขอัตโนมัติ" autocomplete="off"></label>
           <label class="field"><span class="label">วันหมดอายุ <span class="req">*</span></span><input class="input num" type="date" data-expiry></label>
         </div>
         <label class="field" data-dis-lot><span class="label">Lot</span><select class="input" data-lot></select></label>
@@ -412,6 +412,7 @@ function openTx({ type, med = null, subType = '', qty = '', lotId = '' }) {
         q('[data-rec-lot]').hidden = !rec;
         q('[data-dis-lot]').hidden = rec;
         q('[data-unit]').textContent = m?.unit || '';
+        q('[data-lotno]').placeholder = m ? `อัตโนมัติ: ${nextLotNo(m.lots)} (หรือกรอกเลขบนกล่อง)` : 'เว้นว่าง = รันเลขอัตโนมัติ';
         const n = parseInt(state.qty, 10) || 0;
         const lot = !rec && lotOf();
         const base = lot ? lot.qty : m?.qty;
