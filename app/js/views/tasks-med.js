@@ -1,12 +1,13 @@
 // Task Center — งานยา (Task 2): card + panel ของ Quarterly Inspection / Inventory Alert / Procurement
 import { html, icon, $, toast, busy, confirmDialog, openLayer, skelLines } from '../core/ui.js';
 import { session } from '../core/session.js';
+import { href } from '../core/router.js';
 import { dateShort, dateChip, time, toDate, num } from '../core/format.js';
 import { isExpiredLot } from '../core/lots.js';
-import { medStatus } from '../core/clinical.js';
 import { suggestQty } from '../core/safety-stock.js';
 import * as api from '../data/api.js';
 import * as mt from '../data/med-tasks.js';
+import { openCloseWithRemark, remainingHtml } from './proc-close.js';
 
 export const MED_KINDS = ['quarterly', 'alert', 'procurement'];
 export const KIND_LABEL = { quarterly: 'Stock Inspection', alert: 'Inventory Alert', procurement: 'Procurement' };
@@ -42,13 +43,18 @@ export function medCardHtml(t, { selected, late }) {
     const c = alertCounts(t);
     lines = [['ตัดสินใจแล้ว', `${c.decided}/${c.total} รายการ`, c.decided === c.total ? 'c-ok' : 'c-wait'], ['Include', `${c.include} รายการ → รอบจัดซื้อ`, '']];
     foot = [c.total - c.decided ? `รอตรวจสอบ ${c.total - c.decided} รายการ` : 'ตัดสินใจครบแล้ว', c.total - c.decided ? 'c-mute' : 'c-ok'];
+  } else if (t.rawStatus === 'sent') {
+    const pr = mt.procProgress(t);
+    lines = [['ฝ่ายจัดซื้อ', `ส่งแล้ว ${dateShort(t.sentAt)}`, 'c-ok'], ['รับยาเข้า', pr.recv.total ? `${pr.recv.done}/${pr.recv.total} รายการ` : 'ไม่มี', pr.recv.done === pr.recv.total ? 'c-ok' : 'c-wait'], ['จ่ายให้ site', pr.sites.total ? `${pr.sites.done}/${pr.sites.total} site` : 'ไม่มี', pr.sites.done === pr.sites.total ? 'c-ok' : 'c-wait']];
+    foot = ['รับยาเข้า + จ่ายให้ site ครบ → ปิดงานอัตโนมัติ', 'c-mute'];
   } else {
     const it = t.items || [];
     lines = [['รายการ', `${it.length} รายการ${it.some((i) => i.source === 'alert') ? ` · จาก Alert ${it.filter((i) => i.source === 'alert').length}` : ''}`, it.length ? '' : 'c-wait'], ['ฝ่ายจัดซื้อ', t.sent ? `ส่งแล้ว ${dateShort(t.sentAt)}` : 'ยังไม่ส่ง', t.sent ? 'c-ok' : 'c-wait']];
-    foot = [t.sent ? `ส่งโดย ${t.sentBy || '-'}` : 'ติ๊ก “ส่งให้ฝ่ายจัดซื้อแล้ว” เพื่อปิดงาน', 'c-mute'];
+    foot = [t.sent ? `ส่งโดย ${t.sentBy || '-'}` : 'เปิดใบสั่งยา กรอก แล้วส่งให้ฝ่ายจัดซื้อ', 'c-mute'];
   }
   if (closed) foot = [`ปิด ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}`, 'c-mute'];
-  const due = closed ? html`<span class="due c-ok">Completed</span>`
+  const due = closed ? html`<span class="due ${t.closedWithRemark ? 'c-wait' : 'c-ok'}">${t.closedWithRemark ? 'Completed with Remark' : 'Completed'}</span>`
+    : t.rawStatus === 'sent' ? html`<span class="due c-info">ส่งแล้ว</span>`
     : t.dueDate ? html`<span class="due${late ? ' late' : ''}" title="Due Date">${icon('calendar')}${dateChip(t.dueDate + 'T00:00')}</span>`
       : html`<span class="due" title="วันที่แจ้งเตือน">${icon('alert')}${dateChip(t.createdAt)}</span>`;
   return html`<button type="button" class="tk-card${!closed && late ? ' late' : ''}${selected ? ' on' : ''}" data-id="${t.id}" aria-pressed="${selected}">
@@ -63,7 +69,6 @@ export function medCardHtml(t, { selected, late }) {
 let meds = null; // รายการยาล่าสุด (Lot ปัจจุบัน) สำหรับ panel/การตรวจ
 async function loadMeds(refresh = true) { meds = await api.listMedicines({ refresh }); return meds; }
 const medById = (id) => meds?.find((m) => m.id === id);
-const ui = { procDraft: null, procFor: null };
 
 /** ctx: { close(), getTask(id), rerender() } */
 export function renderMedPanel(box, t, ctx) {
@@ -77,7 +82,7 @@ export function renderMedPanel(box, t, ctx) {
     <aside class="tk-panel" aria-label="รายละเอียดงาน">
       <div class="ph">
         <div style="flex:1;min-width:0">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tk-type ${t.kind}">${KIND_LABEL[t.kind]}</span><span class="small ${closed ? 'c-ok' : 'c-mute'}" style="font-weight:500">${closed ? 'Completed' : 'Pending'}</span></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tk-type ${t.kind}">${KIND_LABEL[t.kind]}</span><span class="small ${closed ? 'c-ok' : t.rawStatus === 'sent' ? 'c-info' : 'c-mute'}" style="font-weight:500">${closed ? (t.closedWithRemark ? 'Completed with Remark' : 'Completed') : t.rawStatus === 'sent' ? 'ส่งฝ่ายจัดซื้อแล้ว' : 'Pending'}</span></div>
           <h2 style="margin-top:4px">${medTitle(t)}</h2>
         </div>
         <button type="button" class="btn icon ghost" aria-label="ปิดรายละเอียด" data-x>${icon('x')}</button>
@@ -178,7 +183,7 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
     }
     if (!sDone && !lock) {
       d.found.forEach((f, k) => rows.push({ cls: 'found', cells: html`
-        <td><input class="input mini" placeholder="Lot No ที่พบเพิ่ม" value="${f.lotNo}" data-f="${it.medId}|${k}|lotNo" aria-label="Lot No ที่พบเพิ่ม"></td>
+        <td><input class="input mini" placeholder="Lot No (ว่าง = รันเลข)" value="${f.lotNo}" data-f="${it.medId}|${k}|lotNo" aria-label="Lot No ที่พบเพิ่ม"></td>
         <td class="r gs muted">ไม่มี</td><td></td>
         <td><span class="unit-input mini"><input type="text" inputmode="numeric" placeholder="จำนวน" value="${f.qty}" data-f="${it.medId}|${k}|qty"><span>${unit}</span></span></td>
         <td class="ge muted">ไม่มี</td><td></td>
@@ -350,42 +355,74 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
 }
 
 /* ---------------- Alert ---------------- */
+/** จุดสั่งซื้อของรายการ Near Expiry — Card เก่าไม่ได้เก็บไว้ จึงอ่านจากข้อมูลยาปัจจุบัน */
+const expRop = (i) => i.rop ?? medById(i.medId)?.reorder?.rop ?? null;
+/** รายละเอียด Near Expiry ของยา 1 ตัว (lots = รายการทุก Lot ของยานั้น): 1 Lot 1 บรรทัด · คงเหลือรวม · หักทุก Lot แล้วเทียบจุดสั่งซื้อ */
+function expLine(lots) {
+  const i = lots[0], total = medById(i.medId)?.qty, rop = expRop(i);
+  const lotLines = lots.map((l) => html`<span style="color:var(--warn);font-weight:600">${lotLabel(l)} · หมดอายุ ${dateShort(l.expiry)} · จำนวน ${num(l.qty)} ${l.unit}</span>`);
+  const parts = [];
+  if (total != null) parts.push(`คงเหลือ ${num(total)} ${i.unit}`);
+  if (rop != null) parts.push(`จุดสั่งซื้อ ${num(rop)}`);
+  const line = html`${lotLines.map((l, k) => (k ? html`<br>${l}` : l))}${parts.length ? html`<br>${parts.join(' · ')}` : ''}`;
+  if (total == null || rop == null) return line;
+  const expQty = lots.reduce((s, l) => s + (l.qty || 0), 0);
+  const left = Math.max(0, total - expQty), below = left <= rop;
+  return html`${line}<br>หักที่หมดอายุแล้วเหลือ ${num(left)} ${i.unit} <span class="pill ${below ? 'warn' : 'ok'}">${below ? 'ต่ำกว่าจุดสั่งซื้อ' : 'สูงกว่าจุดสั่งซื้อ'}</span>`;
+}
+/** รวมรายการ Near Expiry ของยาเดียวกันเป็นแถวเดียว (Low Stock มีแถวเดียวต่อยาอยู่แล้ว) */
+function alertRows(list, kind) {
+  if (kind !== 'exp') return list.map((i) => ({ ...i, keys: [i.key], lots: [i] }));
+  const by = new Map();
+  list.forEach((i) => { if (!by.has(i.medId)) by.set(i.medId, []); by.get(i.medId).push(i); });
+  return [...by.values()].map((lots) => {
+    const decs = new Set(lots.map((l) => l.decision || ''));
+    const last = lots.filter((l) => l.at).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    return { ...lots[0], keys: lots.map((l) => l.key), lots,
+      decision: decs.size === 1 ? lots[0].decision : undefined,
+      by: last?.by, at: last?.at, procId: lots.find((l) => l.procId)?.procId };
+  });
+}
 function alertBody(body, t, ctx) {
   const closed = t.status !== 'pending';
   const items = t.items || [];
   const sec = (kind, title, ic) => {
     const list = items.filter((i) => i.kind === kind);
     if (!list.length) return '';
-    return html`<div class="al-sec"><h3>${icon(ic, 'sm')}${title} <span class="muted">${list.length}</span></h3>${list.map((i) => html`
+    const rows = alertRows(list, kind);
+    return html`<div class="al-sec"><h3>${icon(ic, 'sm')}${title} <span class="muted">${rows.length}</span></h3>${rows.map((i) => html`
       <div class="al-row">
         <div style="min-width:0">
           <div style="font-weight:500">${i.name}</div>
-          <div class="small muted num">${kind === 'low' ? `คงเหลือ ${num(i.qty)} ${i.unit} (ตอนแจ้งเตือน)${i.rop != null ? ` · จุดสั่งซื้อ ${num(i.rop)}` : ''}` : `${lotLabel(i)} · หมดอายุ ${dateShort(i.expiry)} · ${num(i.qty)} ${i.unit}`}</div>
+          <div class="small muted num">${kind === 'low' ? `คงเหลือ ${num(i.qty)} ${i.unit} (ตอนแจ้งเตือน)${i.rop != null ? ` · จุดสั่งซื้อ ${num(i.rop)}` : ''}` : expLine(i.lots)}</div>
           ${i.decision ? html`<div class="small muted">${i.by} · ${dateShort(i.at)} ${time(i.at)}${i.procId ? ' · อยู่ในรอบจัดซื้อแล้ว' : ''}</div>` : ''}
         </div>
         ${closed || i.procId
           ? html`<span class="pill ${i.decision === 'include' ? 'info' : ''}">${i.decision === 'include' ? 'Include in Next Procurement' : 'Do Not Include'}</span>`
           : html`<div class="tk-seg two" role="radiogroup" aria-label="Decision ${i.name}">
-              <button type="button" role="radio" data-dec="include" data-key="${i.key}" class="${i.decision === 'include' ? 'on' : ''}" aria-checked="${i.decision === 'include'}">Include in Next Procurement</button>
-              <button type="button" role="radio" data-dec="exclude" data-key="${i.key}" class="${i.decision === 'exclude' ? 'on' : ''}" aria-checked="${i.decision === 'exclude'}">Do Not Include</button></div>`}
+              <button type="button" role="radio" data-dec="include" data-key="${i.keys.join('|')}" class="${i.decision === 'include' ? 'on' : ''}" aria-checked="${i.decision === 'include'}">Include in Next Procurement</button>
+              <button type="button" role="radio" data-dec="exclude" data-key="${i.keys.join('|')}" class="${i.decision === 'exclude' ? 'on' : ''}" aria-checked="${i.decision === 'exclude'}">Do Not Include</button></div>`}
       </div>`)}</div>`;
   };
-  body.innerHTML = String(html`
+  const draw = () => { body.innerHTML = String(html`
     <div class="pb al-list">
       ${closed ? '' : html`<span class="hint">ตรวจ Stock / Lot จริงแล้วเลือก Decision ทีละรายการ — ระบบบันทึกทันที · ครบทุกรายการ Card ปิดเป็น Completed อัตโนมัติ</span>`}
       ${sec('low', 'Low Stock', 'bars')}
       ${sec('exp', 'Near Expiry', 'calendar')}
     </div>
-    ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>` : ''}`);
+    ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>` : ''}`); };
+  draw();
+  // คงเหลือรวม / จุดสั่งซื้อ อ่านจากคลังยา — หน้านี้อาจเปิดก่อนโหลดคลังยา
+  if (!meds) loadMeds(false).then(() => { if (body.isConnected) draw(); }).catch(() => {});
   let saving = false;
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-dec]'); if (!b || saving) return;
-    const it = items.find((i) => i.key === b.dataset.key);
-    if (it?.decision === b.dataset.dec) return;
+    const keys = b.dataset.key.split('|');
+    if (keys.every((k) => items.find((i) => i.key === k)?.decision === b.dataset.dec)) return;
     saving = true;
     b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
     try {
-      const r = await mt.decideAlert(t.id, b.dataset.key, b.dataset.dec, session.staff);
+      const r = await mt.decideAlert(t.id, keys, b.dataset.dec, session.staff);
       if (r.done) toast('ตัดสินใจครบทุกรายการ', 'ปิด Card เป็น Completed แล้ว');
     } catch (err) { console.error(err); toast('บันทึกไม่สำเร็จ', errMsg(err), 'err', 6000); ctx.rerender(); }
     saving = false;
@@ -399,87 +436,49 @@ function sugLine(i) {
   if (!m?.reorder) return '';
   const r = m.reorder;
   if (!r.target) return html`<div class="small muted">ไม่มีการจ่ายใน 52 สัปดาห์ · คงเหลือ ${num(m.qty)}</div>`;
-  return html`<div class="small pr-sug"><span title="เป้าหมาย ${num(r.target)} − คงเหลือ ${num(m.qty)}">แนะนำ <b>${num(suggestQty(m))}</b></span> · ใช้ ~${r.avgWk.toFixed(1)}/สัปดาห์ · ROP ${num(r.rop)}</div>`;
+  // แนะนำเป็นหน่วยสั่ง (ปัดขึ้นตามขนาดบรรจุ) ให้ตรงกับจำนวนในใบสั่งยา
+  const p = m.purchase || {}, size = p.packSize || 1, q = suggestQty(m);
+  const sug = size > 1 ? `${num(Math.ceil(q / size))} ${p.packUnit || ''}` : `${num(q)} ${m.unit || ''}`;
+  return html`<div class="small pr-sug"><span title="เป้าหมาย ${num(r.target)} − คงเหลือ ${num(m.qty)} ${m.unit || ''}">แนะนำ <b>${sug.trim()}</b></span> · ใช้ ~${r.avgWk.toFixed(1)} ${m.unit || ''}/สัปดาห์ · ROP ${num(r.rop)}</div>`;
 }
 
 function procurementBody(body, t, ctx) {
-  const closed = t.status !== 'pending';
-  // แบบร่างในหน้าจอ (ยังไม่บันทึก) — เริ่มใหม่เมื่อเปลี่ยน Card หรือมีรายการจาก Alert เพิ่มเข้ามา
-  const sig = JSON.stringify((t.items || []).map((i) => i.id));
-  if (ui.procFor !== t.id || ui.procSig !== sig) { ui.procDraft = (t.items || []).map((i) => ({ ...i, qty: i.qty ?? '' })); ui.procFor = t.id; ui.procSig = sig; ui.procDirty = false; }
-  const d = ui.procDraft;
+  const closed = t.status !== 'pending', sent = t.rawStatus === 'sent';
+  const it = t.items || [];
+  // qty ของ Card ที่บันทึกจากหน้าใบสั่งยา (orderSheet) เป็นหน่วยสั่ง · Card เดิมเป็นหน่วยสต็อก
+  const unitOf = (i) => (t.orderSheet ? t.priceSnap?.[i.medId]?.packUnit || medById(i.medId)?.purchase?.packUnit || i.unit : i.unit);
+  const siteN = new Set(it.flatMap((i) => Object.keys(i.sites || {}))).size;
+  const pr = sent || (closed && t.sitesSnap) ? mt.procProgress(t) : null;
   const draw = () => {
     body.innerHTML = String(html`
       <div class="pb">
-        ${d.length ? html`<div class="pr-list">${d.map((i, k) => html`<div class="pr-row">
+        ${sent ? html`
+          <div class="pr-prog">
+            <a class="pr-step${pr.recv.done === pr.recv.total ? ' ok' : ''}" href="${href('procurement-receive', { id: t.id })}">${icon('download')}<span><b>รับยาเข้า</b><small>${pr.recv.total ? `${pr.recv.done}/${pr.recv.total} รายการ (ส่วนซื้อของ HDQ)` : 'ไม่มีส่วนซื้อของ HDQ'}</small></span>${icon('chevronRight', 'sm')}</a>
+            <a class="pr-step${pr.sites.done === pr.sites.total ? ' ok' : ''}" href="${href('procurement-distribute', { id: t.id })}">${icon('upload')}<span><b>จ่ายให้ site</b><small>${pr.sites.total ? `${pr.sites.done}/${pr.sites.total} site` : 'ไม่มีของต้องส่ง site'}</small></span>${icon('chevronRight', 'sm')}</a>
+          </div>
+          <p class="small muted" style="margin:0">ทำอันไหนก่อนก็ได้ · ครบทั้งสองอย่าง Card ปิดเป็น Completed อัตโนมัติ</p>
+          <button type="button" class="btn ghost sm" style="align-self:flex-start" data-closeremark>${icon('edit', 'sm')}ปิดงาน · Completed with Remark…</button>` : ''}
+        ${t.closedWithRemark ? html`<div class="pc-done">${icon('alertCircle', 'sm')}<div><b>Completed with Remark</b> · ${t.closeRemark || '-'}${remainingHtml(t, t.closeRemaining || { recv: [], dist: [] }, medById)}</div></div>` : ''}
+        <a class="btn ${sent ? '' : 'primary'}" style="align-self:flex-start" href="${href('procurement', { id: t.id })}">${icon('list')}${closed || sent ? 'ดูใบสั่งยา' : 'เปิดใบสั่งยา'}</a>
+        ${closed || sent ? '' : html`<p class="small muted" style="margin:0">กรอกจำนวนซื้อ / เบิกจาก HDQ ของทุก site แล้วกด "ส่งให้ฝ่ายจัดซื้อ" ในหน้าใบสั่งยา</p>`}
+        ${it.length ? html`<div class="pr-list">${it.map((i) => html`<div class="pr-row">
           <div style="min-width:0;flex:1">
             <div style="font-weight:500">${i.name}</div>
             ${(i.reasons || []).length ? html`<div class="small muted">${i.source === 'alert' ? 'จาก Alert: ' : ''}${i.reasons.join(' · ')}</div>` : html`<div class="small muted">${i.source === 'rop' ? 'ถึงจุดสั่งซื้อ' : 'เพิ่มเอง'}</div>`}
-            ${sugLine(i)}
+            ${closed || sent ? '' : sugLine(i)}
           </div>
-          ${closed ? html`<span class="num">${i.qty !== null && i.qty !== '' ? `${num(i.qty)} ${i.unit}` : '-'}</span>`
-            : html`<span class="unit-input" style="height:36px;width:130px"><input type="text" inputmode="numeric" placeholder="จำนวน" value="${i.qty}" data-pq="${k}" aria-label="จำนวนที่ต้องการ ${i.name}"><span>${i.unit}</span></span>
-              <button type="button" class="btn icon ghost" aria-label="เอา ${i.name} ออก" data-px="${k}">${icon('x')}</button>`}
-        </div>`)}</div>` : html`<p class="small muted">ยังไม่มีรายการ — รายการที่เลือก “Include in Next Procurement” จาก Inventory Alert จะเข้ามาอัตโนมัติ${closed ? '' : ' หรือเพิ่มเองด้านล่าง'}</p>`}
-        ${closed ? '' : html`<div style="display:flex;gap:8px;flex-wrap:wrap"><select class="input" data-padd style="flex:1;min-width:200px"><option value="">+ เพิ่มยา...</option></select><button type="button" class="btn" data-prop hidden></button></div>`}
-        ${closed ? html`<div class="tk-sug done">${icon('checkCircle', 'sm')} ส่งรายการให้ฝ่ายจัดซื้อแล้ว · ${t.sentBy || '-'} · ${dateShort(t.sentAt)} ${time(t.sentAt)}</div>`
-          : html`<label class="sent-c"><input type="checkbox" data-sent><span><b>ส่งรายการให้ฝ่ายจัดซื้อแล้ว</b><br><span class="small muted">ติ๊กแล้ว Card ปิดเป็น Completed ทันที (ไม่ต้องรอสั่งซื้อ/รับยา)</span></span></label>`}
+          <span class="num" style="text-align:right">${i.qty ? `HDQ ${num(i.qty)} ${unitOf(i)}` : html`<span class="muted">HDQ –</span>`}${Object.keys(i.sites || {}).length ? html`<br><span class="small muted">+ ${Object.keys(i.sites).length} site</span>` : ''}</span>
+        </div>`)}</div>` : html`<p class="small muted">ยังไม่มีรายการ — รายการที่เลือก “Include in Next Procurement” จาก Inventory Alert จะเข้ามาอัตโนมัติ${closed ? '' : ' หรือกรอกในใบสั่งยา'}</p>`}
+        ${it.length ? html`<p class="small muted" style="margin:0">${it.length} รายการ${siteN ? ` · มีจำนวนของ site อื่น ${siteN} site` : ''}</p>` : ''}
+        ${closed || sent ? html`<div class="tk-sug done">${icon('checkCircle', 'sm')} ส่งรายการให้ฝ่ายจัดซื้อแล้ว · ${t.sentBy || '-'} · ${dateShort(t.sentAt)} ${time(t.sentAt)}</div>` : ''}
       </div>
-      ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>`
-        : html`<div class="pf"><span class="small muted" style="margin-right:auto;align-self:center" data-dirty>${ui.procDirty ? 'มีการแก้ไขที่ยังไม่บันทึก' : ''}</span><button type="button" class="btn" data-psave>บันทึกรายการ</button></div>`}`);
-    if (closed) return;
-    const sel = $('[data-padd]', body);
-    const hadMeds = !!meds;
-    const row = (m, source) => ({ id: `m_${m.id}`, medId: m.id, name: m.name, unit: m.unit || '', qty: String(suggestQty(m) || ''), note: '', reasons: [], source, alertKeys: [] });
-    loadMeds(false).then((list) => {
-      if (!body.isConnected) return;
-      const have = new Set(d.map((i) => i.medId));
-      sel.insertAdjacentHTML('beforeend', String(html`${list.filter((m) => m.active && !have.has(m.id)).map((m) => html`<option value="${m.id}">${m.name} · คงเหลือ ${m.qty} ${m.unit || ''}${m.reorder ? ` · แนะนำสั่ง ${suggestQty(m)}` : ''}</option>`)}`));
-      // เติมจำนวนแนะนำให้รายการที่ยังว่าง
-      let filled = 0;
-      d.forEach((i) => { if (i.qty === '' || i.qty == null) { const q = suggestQty(medById(i.medId)); if (q) { i.qty = String(q); filled++; } } });
-      if (filled) ui.procDirty = true;
-      if (filled || !hadMeds) return draw(); // วาดใหม่ให้เห็นค่าแนะนำ (ครั้งเดียว)
-      // ยาที่ถึงจุดสั่งซื้อแต่ยังไม่อยู่ในรอบนี้
-      const due = list.filter((m) => m.active && !have.has(m.id) && (medStatus(m).low || medStatus(m).out) && suggestQty(m) > 0);
-      const b = $('[data-prop]', body);
-      if (due.length) {
-        b.hidden = false; b.innerHTML = String(html`${icon('plus', 'sm')}เพิ่มยาที่ถึงจุดสั่งซื้อ (${due.length})`);
-        b.onclick = () => { due.forEach((m) => d.push(row(m, 'rop'))); ui.procDirty = true; draw(); };
-      }
-    }).catch(() => {});
-    sel.onchange = () => {
-      const m = medById(sel.value); if (!m) return;
-      d.push(row(m, 'manual'));
-      ui.procDirty = true; draw();
-    };
-    body.querySelectorAll('[data-pq]').forEach((inp) => inp.addEventListener('input', () => {
-      inp.value = inp.value.replace(/\D/g, ''); d[+inp.dataset.pq].qty = inp.value; ui.procDirty = true;
-      $('[data-dirty]', body).textContent = 'มีการแก้ไขที่ยังไม่บันทึก';
-    }));
-    body.querySelectorAll('[data-px]').forEach((b) => (b.onclick = () => { d.splice(+b.dataset.px, 1); ui.procDirty = true; draw(); }));
-    const saveBtn = $('[data-psave]', body);
-    saveBtn.onclick = async () => {
-      busy(saveBtn, true, 'กำลังบันทึก...');
-      try { await mt.saveProcurement(t.id, d, false, session.staff); ui.procDirty = false; toast('บันทึกรายการจัดซื้อแล้ว', `${d.length} รายการ`); }
-      catch (e) { console.error(e); toast('บันทึกไม่สำเร็จ', errMsg(e), 'err'); }
-      busy(saveBtn, false);
-      $('[data-dirty]', body) && ($('[data-dirty]', body).textContent = ui.procDirty ? 'มีการแก้ไขที่ยังไม่บันทึก' : '');
-    };
-    const sent = $('[data-sent]', body);
-    sent.onchange = async () => {
-      if (!sent.checked) return;
-      const ok = await confirmDialog({
-        title: 'ส่งรายการให้ฝ่ายจัดซื้อแล้ว?',
-        message: `${medTitle(t)} · ${d.length} รายการ — Card จะปิดเป็น Completed และแก้ไขรายการไม่ได้อีก`,
-        okText: 'ยืนยัน ส่งแล้ว',
-      });
-      if (!ok) { sent.checked = false; return; }
-      try { await mt.saveProcurement(t.id, d, true, session.staff); ui.procFor = null; toast('ปิดงานแล้ว', `${medTitle(t)} · ส่งให้ฝ่ายจัดซื้อแล้ว`); ctx.close(); }
-      catch (e) { console.error(e); sent.checked = false; toast('บันทึกไม่สำเร็จ', errMsg(e), 'err'); }
-    };
+      ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>` : ''}`);
   };
+  body.addEventListener('click', (e) => { if (e.target.closest('[data-closeremark]')) openCloseWithRemark(t, medById, () => ctx.close()); });
   draw();
+  // ค่าแนะนำ / หน่วยสั่ง ต้องใช้ข้อมูลยา → โหลดแล้ววาดใหม่ครั้งเดียว
+  if (!meds) loadMeds(false).then(() => { if (body.isConnected) draw(); }).catch(() => {});
 }
 
 export const medSortDate = (t) => toDate(t.createdAt) || new Date(0);

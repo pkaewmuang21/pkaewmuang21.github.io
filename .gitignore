@@ -16,3 +16,7 @@ pg-firstaid_*.json
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Firestore Emulator — ข้อมูลที่นำเข้าจาก backup (ข้อมูลสุขภาพจริง) และ log
+/emulator/data/
+/emulator/*.log

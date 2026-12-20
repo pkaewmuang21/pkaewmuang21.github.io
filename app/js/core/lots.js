@@ -9,27 +9,50 @@ export const newLotId = () => 'L' + Date.now().toString(36) + Math.random().toSt
 export const sumQty = (lots) => lots.reduce((s, l) => s + n(l.qty), 0);
 const byExpiry = (a, b) => String(a.expiry || '9999').localeCompare(String(b.expiry || '9999'));
 export const todayYmd = () => ymd(new Date());
-export const isExpiredLot = (l, today = todayYmd()) => !!l.expiry && l.expiry <= today;
+/**
+ * วันหมดอายุ → 'YYYY-MM-DD' (เทียบแบบข้อความได้)
+ * ข้อมูลเก่าจาก Google Sheets เป็น M/D/YYYY เช่น "2/1/2027" = 1 ก.พ. 2027 (ตรงกับที่ new Date() อ่านในหน้าคลังยา)
+ */
+export function normExpiry(v) {
+  const s = String(v || '').trim();
+  if (!s || /^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  const d = new Date(s);
+  return isNaN(d) ? s : ymd(d);
+}
+/**
+ * Lot No ถัดไปของยา (รันเลขอัตโนมัติ) = เลขมากสุดของ Lot ที่เป็นตัวเลขล้วน + 1 + offset · อย่างน้อย 2 หลัก ("01", "02" …)
+ * Lot ที่ใช้เลขจากกล่อง (มีตัวอักษร) ไม่นับ
+ */
+export function nextLotNo(lots, offset = 0) {
+  const max = lots.reduce((mx, l) => (/^\d+$/.test(String(l.lotNo || '').trim()) ? Math.max(mx, Number(l.lotNo)) : mx), 0);
+  return String(max + 1 + offset).padStart(2, '0');
+}
+export const isExpiredLot = (l, today = todayYmd()) => !!l.expiry && normExpiry(l.expiry) <= today;
 
 /**
  * Lot ของยาจากข้อมูลใน Firestore
- * - ยาเดิมที่ยังไม่มี lots → 1 Lot จาก qty/expiry เดิม (Lot No ว่าง)
+ * - ยาเดิมที่ยังไม่มี lots → 1 Lot จาก qty/expiry เดิม
+ * - Lot ที่ยังไม่มี Lot No → รันเลขให้ตามลำดับวันหมดอายุ ("01", "02" … ต่อจากเลขที่มีอยู่) · เขียนลงฐานข้อมูลตอนสต็อกยานั้นเปลี่ยนครั้งถัดไป
  * - ถ้ายอดรวมใน `qty` ไม่ตรงกับผลรวม Lot (ถูกแก้จากที่อื่น เช่น หน้าเว็บเก่า) → ปรับ Lot ให้ตรงกับ `qty`
  *   ลด: ตัดแบบ FEFO · เพิ่ม: เข้า Lot ที่วันหมดอายุตรงกับ `expiry` หรือ Lot หมดอายุช้าสุด
  */
 export function lotsOf(raw) {
   const total = n(raw.qty);
   let lots = Array.isArray(raw.lots)
-    ? raw.lots.map((l) => ({ id: String(l.id || newLotId()), lotNo: l.lotNo || '', expiry: l.expiry || '', qty: Math.max(0, n(l.qty)) }))
-    : [{ id: 'L0', lotNo: '', expiry: raw.expiry || '', qty: Math.max(0, total) }];
+    ? raw.lots.map((l) => ({ id: String(l.id || newLotId()), lotNo: l.lotNo || '', expiry: normExpiry(l.expiry), qty: Math.max(0, n(l.qty)) }))
+    : [{ id: 'L0', lotNo: '', expiry: normExpiry(raw.expiry), qty: Math.max(0, total) }];
+  const rawExp = normExpiry(raw.expiry);
   lots.sort(byExpiry);
   const diff = Math.max(0, total) - sumQty(lots);
   if (diff < 0) fefoTake(lots, -diff, { allowExpired: true });
   else if (diff > 0) {
-    const target = lots.find((l) => l.expiry && l.expiry === raw.expiry) || lots[lots.length - 1];
+    const target = lots.find((l) => l.expiry && l.expiry === rawExp) || lots[lots.length - 1];
     if (target) target.qty += diff;
-    else lots.push({ id: newLotId(), lotNo: '', expiry: raw.expiry || '', qty: diff });
+    else lots.push({ id: newLotId(), lotNo: '', expiry: rawExp, qty: diff });
   }
+  for (const l of lots.filter((x) => !String(x.lotNo || '').trim())) l.lotNo = nextLotNo(lots);
   return lots;
 }
 
@@ -83,7 +106,7 @@ export function shapeLots(raw) {
   return {
     lots,
     // วันหมดอายุที่ใช้แสดงสถานะ = Lot ที่จะจ่ายถัดไป (ยังไม่หมดอายุ) · ถ้าเหลือแต่ของหมดอายุ = Lot นั้น
-    expiry: (fresh[0] || expired[0] || lots[lots.length - 1])?.expiry || raw.expiry || '',
+    expiry: (fresh[0] || expired[0] || lots[lots.length - 1])?.expiry || normExpiry(raw.expiry),
     expiredQty: sumQty(expired),
     expiredLots: expired,
   };

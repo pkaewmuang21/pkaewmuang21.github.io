@@ -1,7 +1,7 @@
 // ชั้นข้อมูล: ทุกการอ่าน/เขียน Firestore อยู่ที่นี่ (โครงสร้าง collection/field เหมือนระบบเดิม)
 import { fb } from '../core/firebase.js';
-import { getCrypto, setCrypto, loadEmployeesCache, saveEmployeesCache } from './cache.js';
-import { lotsOf, aggregate, fefoTake, shapeLots, sumQty, newLotId } from '../core/lots.js';
+import { getCrypto, getCryptoMany, setCrypto, loadEmployeesCache, saveEmployeesCache } from './cache.js';
+import { lotsOf, aggregate, fefoTake, shapeLots, sumQty, newLotId, nextLotNo } from '../core/lots.js';
 import { weeklyUsage, reorderOf } from '../core/safety-stock.js';
 
 const db = () => fb().db;
@@ -58,18 +58,40 @@ function shapeEmployee(raw, cn) {
   };
 }
 
-/** รายชื่อพนักงานทั้งหมดพร้อม CN ที่ถอดรหัสแล้ว (cache ใน IndexedDB 1 วันเหมือนระบบเดิม) */
-export async function getEmployees({ refresh = false } = {}) {
-  if (employeesMem && !refresh) return employeesMem;
+/**
+ * รายชื่อพนักงานทั้งหมดพร้อม CN ที่ถอดรหัสแล้ว (cache รายชื่อใน IndexedDB 1 วันเหมือนระบบเดิม)
+ * onPartial(list): เรียกทันทีเมื่อได้รายชื่อ + CN ที่มีใน cache แล้ว ถ้ายังต้องถอดรหัสบางคนผ่าน Cloud Functions
+ *   คนที่ยังไม่ได้ CN มี cn = null · เมื่อถอดเสร็จจะเติม cn ใน object เดิม แล้ว promise นี้ resolve เป็น array เดิม
+ * เรียกพร้อมกันหลายหน้า = ใช้การโหลดเดียวกัน (ไม่ถอดรหัสซ้ำ)
+ */
+let employeesLoading = null, employeesPartial = null;
+const partialSubs = new Set();
+export function getEmployees({ refresh = false, onPartial } = {}) {
+  if (employeesMem && !refresh) return Promise.resolve(employeesMem);
+  if (onPartial) { partialSubs.add(onPartial); if (employeesPartial) onPartial(employeesPartial); }
+  if (!employeesLoading || refresh) {
+    const p = loadEmployees(refresh).finally(() => { if (employeesLoading === p) { employeesLoading = null; employeesPartial = null; partialSubs.clear(); } });
+    employeesLoading = p;
+  }
+  return employeesLoading;
+}
+async function loadEmployees(refresh) {
   let raw = refresh ? null : await loadEmployeesCache();
   if (!raw) {
     const snap = await db().collection('employees').get();
     raw = snap.docs.map((d) => ({ id: d.id, ...d.data(), timestamp: Date.now() }));
     await saveEmployeesCache(raw);
   }
-  const cns = await Promise.all(raw.map((e) => decryptCN(e.employeeId).catch(() => '')));
-  employeesMem = raw.map((e, i) => shapeEmployee(e, cns[i]));
-  return employeesMem;
+  const cached = await getCryptoMany(raw.filter((e) => e.employeeId).map((e) => `dec_${e.employeeId}`));
+  const list = raw.map((e) => shapeEmployee(e, !e.employeeId ? '' : cached.get(`dec_${e.employeeId}`) ?? null));
+  const missing = list.filter((e) => e.cn === null);
+  if (missing.length) {
+    employeesPartial = list;
+    partialSubs.forEach((fn) => { try { fn(list); } catch (e) { console.error(e); } });
+    await Promise.all(missing.map(async (e) => { e.cn = await decryptCN(e.employeeId).catch(() => ''); }));
+  }
+  employeesMem = list;
+  return list;
 }
 
 export async function getEmployee(id) {
@@ -198,8 +220,54 @@ function shapeMed(m) {
     active: m.active !== false, // inactive = ไม่แสดง/ไม่ใช้ที่ไหน (บันทึกการรักษา, Alert, ตรวจไตรมาส, จัดซื้อ) จนกว่าจะเปิดใช้ที่หน้าคลังยา
     qty: Number(m.qty) || 0,
     usage: Array.isArray(m.usage) ? m.usage : m.usage ? [m.usage] : [],
+    purchase: shapePurchase(m.purchase),
     ...shapeLots(m),
   };
+}
+
+/**
+ * ข้อมูลจัดซื้อของยา (medicine/{id}.purchase) — ยาที่ยังไม่ตั้ง = price null, packSize 1
+ *   price     : ราคาต่อหน่วยสั่ง (บาท) · null = ยังไม่มีราคา
+ *   packUnit  : หน่วยสั่ง เช่น แผง / ขวด / กล่อง ('' = ใช้หน่วยสต็อก)
+ *   packSize  : 1 หน่วยสั่ง = กี่หน่วยสต็อก (จำนวนเต็ม ≥ 1)
+ *   orderName : ชื่อในใบขออนุมัติ ('' = ใช้ชื่อยา)
+ *   seq       : ลำดับในใบสั่ง (จากไฟล์ Excel ที่นำเข้า) · null = เรียงตามชื่อ
+ */
+export function shapePurchase(p) {
+  const num = (v) => (v !== '' && v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+  const size = Number(p?.packSize);
+  return { price: num(p?.price), packUnit: String(p?.packUnit || '').trim(), packSize: Number.isInteger(size) && size >= 1 ? size : 1, orderName: String(p?.orderName || '').trim(), seq: num(p?.seq) };
+}
+/** ตั้งราคา / หน่วยสั่ง / ขนาดบรรจุ / ชื่อในใบสั่ง ของยา 1 รายการ (เขียนทั้งก้อน) */
+export async function updatePurchaseInfo(id, info, staff) {
+  const bad = (msg) => Object.assign(new Error(msg), { code: 'invalid' });
+  if (info.price !== '' && info.price != null && !(Number(info.price) >= 0)) throw bad('ราคาต้องเป็นตัวเลขไม่ติดลบ');
+  if (info.packSize !== '' && info.packSize != null && !(Number.isInteger(Number(info.packSize)) && Number(info.packSize) >= 1)) throw bad('ขนาดบรรจุต้องเป็นจำนวนเต็มตั้งแต่ 1');
+  const purchase = shapePurchase(info);
+  await db().collection('medicine').doc(id).update({ purchase, purchaseBy: staff.name, purchaseAt: FieldValue().serverTimestamp() });
+  medicinesMem = null;
+  return purchase;
+}
+/**
+ * เพิ่มยาใหม่ คงเหลือ 0 (field เดียวกับที่ระบบเดิมสร้าง) — ชื่อซ้ำกับยาที่มีอยู่ไม่ได้
+ * เพราะการตัดสต็อกตอนบันทึกการรักษาหายาจากชื่อ
+ */
+export async function addMedicine({ name, type = '', unit = '' }, staff) {
+  const n = String(name || '').trim();
+  if (!n) throw Object.assign(new Error('ต้องมีชื่อยา'), { code: 'invalid' });
+  const dup = await db().collection('medicine').where('name', '==', n).get();
+  if (!dup.empty) throw Object.assign(new Error(`มียาชื่อ "${n}" อยู่แล้ว`), { code: 'duplicate' });
+  const ref = await db().collection('medicine').add({
+    name: n, type: String(type || '').trim(), unit: String(unit || '').trim(), qty: 0, expiry: '', lots: [], usage: [],
+    active: true, updateDate: FieldValue().serverTimestamp(), createdBy: staff.name,
+  });
+  medicinesMem = null;
+  return ref.id;
+}
+/** ยา 1 รายการจาก Firestore (ไม่คำนวณ Safety Stock) — ใช้ตรวจ Lot ล่าสุดก่อนตัดสต็อก */
+export async function getMedicine(id) {
+  const s = await db().collection('medicine').doc(id).get();
+  return s.exists ? shapeMed({ id: s.id, ...s.data() }) : null;
 }
 
 /**
@@ -247,11 +315,18 @@ export async function deleteMedicine(id) {
  * รับยาเข้า / จ่ายยาออก: ปรับ Lot แล้วเพิ่ม transactions (field เดิม + lotId/lotNo/expiry)
  * type: 'receive' | 'dispense', subType: 'Receive' | 'Expire' | 'Distribute to Other site' | 'Internal Supplies Requisition'
  * รับเข้า: ระบุ lotNo + expiry (ตรงกับ Lot เดิม = เพิ่มเข้า Lot นั้น) · จ่ายออก: lotId (ว่าง = FEFO)
+ * note: หมายเหตุในประวัติ (ไม่บังคับ) เช่น รอบจัดซื้อ / ชื่อ site ที่จ่ายให้
  */
-export async function addMedicineTransaction(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '' }, staff) {
+export async function addMedicineTransaction(id, tx, staff) {
+  return (await addMedicineTx(id, tx, staff)).after;
+}
+/** เหมือน addMedicineTransaction แต่คืน { after, moves: [{ lotId, lotNo, expiry, qty }] } (รู้ Lot No ที่รันให้) */
+export async function addMedicineTx(id, { type, subType, qty, date, lotNo = '', expiry = '', lotId = '', note = '' }, staff) {
   let moves = [];
   const r = await mutateMed(id, (lots) => {
     if (type === 'receive') {
+      // ไม่กรอก Lot No → รันเลขต่อจาก Lot ที่มี (01, 02, …) เป็น Lot ใหม่เสมอ
+      if (!String(lotNo || '').trim()) lotNo = nextLotNo(lots);
       let lot = lots.find((l) => (l.lotNo || '') === (lotNo || '') && l.expiry === expiry);
       if (!lot) { lot = { id: newLotId(), lotNo, expiry, qty: 0 }; lots.push(lot); }
       lot.qty += qty;
@@ -265,8 +340,8 @@ export async function addMedicineTransaction(id, { type, subType, qty, date, lot
     } else moves = fefoTake(lots, qty);
   });
   const createDate = fb().firebase.firestore.Timestamp.fromDate(new Date(date));
-  await Promise.all(moves.map((m) => txRef(id).add({ createdBy: staff.name, createDate, qty: m.qty, type, subType, lotId: m.lotId, lotNo: m.lotNo, expiry: m.expiry })));
-  return r.after;
+  await Promise.all(moves.map((m) => txRef(id).add({ createdBy: staff.name, createDate, qty: m.qty, type, subType, lotId: m.lotId, lotNo: m.lotNo, expiry: m.expiry, ...(note ? { note } : {}) })));
+  return { after: r.after, moves };
 }
 
 /**
@@ -297,9 +372,10 @@ export async function updateLot(id, lotId, { lotNo, expiry, qty }, staff, reason
 /** เพิ่ม Lot ที่พบจริงแต่ไม่มีในระบบ (เช่น จากการตรวจนับ) — บันทึกประวัติเป็น adjust-in */
 export async function addLot(id, { lotNo, expiry, qty }, staff, reason = 'ปรับยอด') {
   const lotId = newLotId();
-  const r = await mutateMed(id, (lots) => { lots.push({ id: lotId, lotNo, expiry, qty }); });
+  // ไม่กรอก Lot No → รันเลขต่อจาก Lot ที่มี
+  const r = await mutateMed(id, (lots) => { lotNo = String(lotNo || '').trim() || nextLotNo(lots); lots.push({ id: lotId, lotNo, expiry, qty }); });
   if (qty) await txRef(id).add({ createdBy: staff.name, createDate: fb().firebase.firestore.Timestamp.now(), qty, type: 'adjust-in', subType: reason, lotId, lotNo, expiry, from: 0, to: qty });
-  return { ...r, lotId };
+  return { ...r, lotId, lotNo };
 }
 
 /** เปิด/ปิดใช้งานยา (Inactive) */

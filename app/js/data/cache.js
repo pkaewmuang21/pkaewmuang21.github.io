@@ -1,7 +1,7 @@
-// IndexedDB cache (เหมือนระบบเดิม): ผลเข้า/ถอดรหัส CN 7 วัน และรายชื่อพนักงาน 1 วัน
+// IndexedDB cache (เหมือนระบบเดิม): ผลเข้า/ถอดรหัส CN 7–10 วัน (ต่างกันต่อ key) และรายชื่อพนักงาน 1 วัน
 import { MODE } from '../config.js';
 
-const PREFIX = MODE === 'mock' ? 'mock_' : '';
+const PREFIX = MODE === 'mock' ? 'mock_' : MODE === 'emu' ? 'emu_' : ''; // แยก cache ไม่ให้ปนกับข้อมูลจริง
 const DAY = 24 * 60 * 60 * 1000;
 
 function openDb(name, store, keyPath) {
@@ -26,15 +26,35 @@ function tx(db, store, mode, fn) {
 }
 
 /* ----- crypto cache (DB เดิมชื่อ myCacheDB / store cache) ----- */
-const cryptoDb = () => openDb('myCacheDB', 'cache', 'key');
+let cryptoDbP = null; // เปิด DB ครั้งเดียวต่อหน้า (เดิมเปิดใหม่ทุกครั้ง ~400 ครั้งต่อการโหลดรายชื่อ)
+const cryptoDb = () => (cryptoDbP ||= openDb('myCacheDB', 'cache', 'key').catch((e) => { cryptoDbP = null; throw e; }));
 
-export async function getCrypto(key, maxAge = 7 * DAY) {
+// อายุ cache ของแต่ละ key ไม่เท่ากัน (7–10 วัน คงที่ต่อ key) — กันไม่ให้ CN ทุกคนหมดอายุวันเดียวกัน
+// แล้วต้องยิง Cloud Functions หลายร้อยครั้งพร้อมกัน (เดิม 7 วันเท่ากันทุกคน · ขยายเป็นสูงสุด 10 วัน ตามที่ตกลง 17 ธ.ค. 2569)
+const CRYPTO_MAX = 10 * DAY, CRYPTO_SPREAD = 3 * DAY;
+function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; }
+const lifeOf = (key) => CRYPTO_MAX - (hash(key) % CRYPTO_SPREAD);
+const fresh = (item) => item && Date.now() - item.timestamp <= lifeOf(item.key);
+
+export async function getCrypto(key) {
   try {
     const db = await cryptoDb();
     const item = await tx(db, 'cache', 'readonly', (s) => s.get(key));
-    if (!item || Date.now() - item.timestamp > maxAge) return null;
-    return item.value;
+    return fresh(item) ? item.value : null;
   } catch { return null; }
+}
+/** อ่านหลาย key ใน transaction เดียว → Map(key → value) เฉพาะที่ยังไม่หมดอายุ */
+export async function getCryptoMany(keys) {
+  const out = new Map();
+  try {
+    const db = await cryptoDb();
+    await new Promise((resolve, reject) => {
+      const t = db.transaction('cache', 'readonly'), st = t.objectStore('cache');
+      for (const k of keys) { const r = st.get(k); r.onsuccess = () => { if (fresh(r.result)) out.set(k, r.result.value); }; }
+      t.oncomplete = resolve; t.onerror = () => reject(t.error);
+    });
+  } catch { /* cache ไม่สำคัญ */ }
+  return out;
 }
 export async function setCrypto(key, value) {
   try {

@@ -95,7 +95,8 @@ function compute() {
     out.trend = C.trend(out.cur.visits, st.from, st.to, isOpen);
   }
   if (tasks) {
-    out.fu = C.referralFollowup(tasks.followups, st.from, st.to, tasks.legacyExpenses || []);
+    // ฐาน = Total Referrals ในงวด (ต้องมีข้อมูลบันทึกการรักษา)
+    if (out.cur) out.fu = C.referralFollowupOf(out.cur.referrals, tasks.followups, tasks.legacyExpenses || []);
     out.exp = C.hospitalExpense(tasks.followups, st.from, st.to, tasks.legacyExpenses || []);
     out.med = C.medication(tasks.tasks, st.from, st.to);
     out.disc = C.discrepancy(tasks.tasks, st.from, st.to);
@@ -284,12 +285,12 @@ function niceMax(v) { for (const x of [4, 6, 10, 16, 20, 30, 40, 60, 80, 100]) i
 
 function sec2(k) {
   const f = failed('tasks', 'ข้อมูล Task Center');
-  const fuTot = k.fu ? k.fu.completed.length + k.fu.exception.length + k.fu.open.length : 0;
+  const fuTot = k.fu ? k.fu.total : 0; // Total Referrals ในงวด
   const fuTile = (label, list, open, cls) => tile({ label, value: html`<span class="${cls}">${fuTot ? `${f1(pctOf(list.length, fuTot))}%` : '–'}</span>`, sub: `(${num(list.length)})`, open, small: true });
   const d = k.disc, m = k.med;
   return html`<div class="dbody">
     <h3 class="sub">A. Referral Follow-up</h3>
-    ${f || html`<div class="dtiles three">${fuTile('Completed', k.fu.completed, 'fu:completed', 'c-ok')}${fuTile('Exception', k.fu.exception, 'fu:exception', 'c-warn')}${fuTile('Open', k.fu.open, 'fu:open', 'c-info')}</div>`}
+    ${f || (!k.fu ? failed('clinic', 'ข้อมูลบันทึกการรักษา') || '' : html`<div class="dtiles three">${fuTile('Completed', k.fu.completed, 'fu:completed', 'c-ok')}${fuTile('Not Available', k.fu.exception, 'fu:exception', 'c-warn')}${fuTile('Pending', k.fu.open, 'fu:open', 'c-info')}</div>`)}
     <h3 class="sub">B. Other Activities</h3>
     <div class="dtiles three">${D.OTHER_ACTIVITY_TYPES.map((t, i) => {
       const pend = { label: OTHER_ACT_LABEL[t] || t, value: html`<span class="nt pend">รอเชื่อมต่อข้อมูล</span>`, small: true };
@@ -299,8 +300,8 @@ function sec2(k) {
     <h3 class="sub">C. Medication Management</h3>
     ${f || html`<div class="dtiles three">
       ${tile({ label: 'Inspection Completion', value: m.rate === null ? 'N/A' : `${f1(m.rate)}%`, sub: `(${m.done.length}/${m.due.length})`, open: 'med:insp', small: true })}
-      ${tile({ label: 'Stock Discrepancy', value: d.stockRate === null ? 'N/A' : `${f2(d.stockRate)}%`, sub: `(${d.stockCount}/${d.stock.length})`, open: 'med:stock', small: true })}
-      ${tile({ label: 'Expiry Discrepancy', value: d.expiryRate === null ? 'N/A' : `${f2(d.expiryRate)}%`, sub: `(${d.expiryCount}/${d.expiry.length})`, open: 'med:expiry', small: true })}
+      ${tile({ label: 'Stock Discrepancy', value: d.stockRate === null ? 'N/A' : `${f2(d.stockRate)}%`, sub: d.stock.length ? `ยาหมด ${num(d.stockCount)}/${num(d.stock.length)} รายการ` : 'ยังไม่มีการตรวจในงวด', open: 'med:stock', small: true })}
+      ${tile({ label: 'Expiry Discrepancy', value: d.expiryRate === null ? 'N/A' : `${f2(d.expiryRate)}%`, sub: d.expiry.length ? `ยาหมดอายุ ${num(d.expiryCount)}/${num(d.expiry.length)} รายการ` : 'ยังไม่มีการตรวจในงวด', open: 'med:expiry', small: true })}
     </div>`}
   </div>`;
 }
@@ -370,8 +371,8 @@ function insights(k) {
     else items.push(['activity', 'info', html`ผู้รับบริการ <b>${num(k.cur.total)} ครั้ง</b><br>${top ? `${top} อันดับ 1` : 'ช่วงที่เลือก'}`]);
     if (k.cur.emergency.length) items.push(['siren', 'warn', html`Emergency Cases <b>${k.cur.emergency.length} ราย</b><br>ทบทวนการดูแลผู้ป่วยฉุกเฉิน`]);
   }
-  if (k.fu) items.push(k.fu.open.length ? ['info', 'info', html`Referral ยังเปิดอยู่ <b>${k.fu.open.length} เคส</b><br>ติดตามผลการรักษาให้ครบ`] : ['checkCircle', 'ok', html`Referral Follow-up<br><b>ปิดครบทุกเคส</b>`]);
-  if (k.disc && (k.disc.stockCount || k.disc.expiryCount)) items.push(['alert', 'warn', html`พบยาไม่ตรง Stock <b>${k.disc.stockCount}</b> · Expiry <b>${k.disc.expiryCount}</b> รายการ<br>ตรวจสอบและปรับยอดในคลังยา`]);
+  if (k.fu) items.push(k.fu.open.length ? ['info', 'info', html`Referral ยัง Pending <b>${k.fu.open.length} เคส</b><br>ติดตามผลการรักษาให้ครบ`] : ['checkCircle', 'ok', html`Referral Follow-up<br><b>ปิดครบทุกเคส</b>`]);
+  if (k.disc && (k.disc.stockCount || k.disc.expiryCount)) items.push(['alert', 'warn', html`Stock Inspection พบยาหมด <b>${k.disc.stockCount}</b> · หมดอายุ <b>${k.disc.expiryCount}</b> รายการ<br>สั่งซื้อ / ตัดยาหมดอายุในคลังยา`]);
   if (k.cs?.meet !== null && k.cs?.meet !== undefined) items.push(k.cs.meet >= CSAT_KPI_TARGET ? ['checkCircle', 'ok', html`ความพึงพอใจ <b>${f2(k.cs.meet)}%</b><br>ผ่านเป้า ${CSAT_KPI_TARGET}%`] : ['alert', 'warn', html`ความพึงพอใจ <b>${f2(k.cs.meet)}%</b><br>ต่ำกว่าเป้า ${CSAT_KPI_TARGET}%`]);
   if (!items.length) return '';
   return html`<section class="dash-ins"><b class="di-t">Key Insights &amp; Actions</b>
@@ -398,7 +399,7 @@ function visitRows(cards) {
   }));
 }
 const VISIT_COLS = ['วันที่', 'ผู้รับบริการ', 'ประเภทบริการ', 'Diagnosis', 'ESI'];
-const FU_LABEL = { pending: 'Open', completed: 'Completed', exception: 'Exception', legacy: 'Referral เก่า (ใส่ย้อนหลัง)' };
+const FU_LABEL = { pending: 'Pending', completed: 'Completed', exception: 'Not Available', legacy: 'Referral เก่า (ใส่ย้อนหลัง)' };
 const fuLabel = (f) => `${FU_LABEL[f.status] || f.status}${f.legacy && f.status !== 'legacy' ? ' (ย้อนหลัง)' : ''}`;
 function fuRows(list) {
   return list.map((f) => ({
@@ -414,25 +415,31 @@ function fuRows(list) {
   }));
 }
 const FU_COLS = () => ['วันที่ส่งต่อ', 'ผู้รับบริการ', 'โรงพยาบาล', 'สถานะ', 'Diagnosis', ...(st.showExpense ? ['Expense'] : [])];
-const TASK_TYPE = { quarterly: 'Quarterly Inspection', alert: 'Inventory Alert', procurement: 'Procurement' };
+const TASK_TYPE = { quarterly: 'Stock Inspection', alert: 'Inventory Alert', procurement: 'Procurement' };
+const taskState = (t) => (t.status === 'completed' ? (t.closedWithRemark ? 'Completed with Remark' : 'Completed') : t.status === 'sent' ? 'ส่งแล้ว · รอรับยา/จ่าย site' : 'Open');
 function taskRows(list) {
   return list.map((t) => {
     const items = (t.items || []).filter((i) => !i.skipped);
     return {
       key: t.id, sort: { date: t.dueDate || C.day(toDate(t.createdAt) && ymd(toDate(t.createdAt))) },
-      cells: [TASK_TYPE[t.type] || t.type, t.period || '-', dt(t.dueDate || (toDate(t.createdAt) && ymd(toDate(t.createdAt)))), t.status === 'completed' ? 'Completed' : 'Open', `${items.length} รายการ`],
+      cells: [TASK_TYPE[t.type] || t.type, t.period || '-', dt(t.dueDate || (toDate(t.createdAt) && ymd(toDate(t.createdAt)))), taskState(t), `${items.length} รายการ`],
       text: `${TASK_TYPE[t.type]} ${t.period}`,
-      detail: () => kv([['Card', TASK_TYPE[t.type] || t.type], ['รอบ', t.period || '-'], ['ครบกำหนด', dt(t.dueDate)], ['สถานะ', t.status === 'completed' ? `Completed · ${dt(t.completedAt)}` : 'Open'],
+      detail: () => kv([['Card', TASK_TYPE[t.type] || t.type], ['รอบ', t.period || '-'], ['ครบกำหนด', dt(t.dueDate)], ['สถานะ', t.status === 'completed' ? `${taskState(t)} · ${dt(t.closedAt || t.completedAt)}` : taskState(t)],
+        ...(t.closedWithRemark ? [['Remark', t.closeRemark || '-']] : []),
+        ...(t.type === 'procurement' && t.sentAt ? [['ส่งฝ่ายจัดซื้อ', `${dt(t.sentAt)}${t.dueDate ? (C.day(toDate(t.sentAt) && ymd(toDate(t.sentAt))) <= t.dueDate ? ' · ตรงเวลา' : ' · เลยกำหนด') : ''}`]] : []),
         ['รายการยา', items.map((i) => i.name).join('\n') || '-']]),
     };
   });
 }
+/** ผลในรายการ: Stock = ยาหมด / คงเหลือที่นับได้ · Expiry = หมดอายุกี่ Lot */
+const result = (x, kind) => (kind === 'stock' ? (x.disc ? 'ยาหมด' : `มียา ${num(x.qty)} ${x.unit || ''}`.trim()) : x.disc ? `หมดอายุ ${x.expLots.length} Lot` : 'ไม่มีหมดอายุ');
 function discRows(list, kind) {
   return list.map((x, i) => ({
     key: `${x.taskId}-${i}`, sort: { date: String(x.at || '') },
-    cells: [dt(x.at), x.name, x.disc ? 'ไม่ตรง' : 'ตรง', x.period || '-', x.by || '-'],
+    cells: [dt(x.at), x.name, result(x, kind), x.period || '-', x.by || '-'],
     text: `${x.name} ${x.by}`,
-    detail: () => kv([['ยา', x.name], ['ประเภทการตรวจ', kind === 'stock' ? 'Stock' : 'Expiry'], ['รอบ', x.period || '-'], ['วันที่ตรวจ', dt(x.at)], ['ผู้ตรวจ', x.by || '-'], ['ผล', x.disc ? 'ไม่ตรง' : 'ตรง'],
+    detail: () => kv([['ยา', x.name], ['ประเภทการตรวจ', kind === 'stock' ? 'Stock' : 'Expiry'], ['รอบ', x.period || '-'], ['วันที่ตรวจ', dt(x.at)], ['ผู้ตรวจ', x.by || '-'], ['ผล', result(x, kind)],
+      ...(kind === 'expiry' && x.expLots.length ? [['Lot หมดอายุ', x.expLots.map((l) => `${l.lotNo || '-'}: หมดอายุ ${dt(l.expiry)}${l.qty === null ? '' : ` · ${num(l.qty)} ${x.unit || ''}`}`).join('\n')]] : []),
       ['Lot', (x.lots || []).map((l) => kind === 'stock' ? `${l.lotNo || l.lotId}: ระบบ ${l.sys ?? '-'} · นับได้ ${l.actual ?? l.sys ?? '-'}` : `${l.lotNo || l.lotId}: ระบบ ${l.sys || '-'}${l.ok ? ' ✓' : ` → ${l.actual || '-'}`}`).join('\n') || '-'],
       ...(kind === 'stock' && x.found?.length ? [['พบ Lot เพิ่ม', x.found.map((l) => l.lotNo || '-').join(', ')]] : [])]),
   }));
@@ -471,10 +478,10 @@ function drawerSpec(id) {
   if (id.startsWith('trend:') && k.trend) { const b = k.trend.buckets.find((x) => x.key === id.slice(6)); if (b) return { ...v('Service Trend', k.cur.visits.filter((c) => C.inRange(C.day(c.visitDate), b.from, b.to))), sub: rangeText(b.from, b.to) }; }
   if (id === 'expense' && k.exp && st.showExpense) { const n = legacyReferrals().length; return { title: 'Hospital Expense', sub: per, summary: [['รวม (Received)', baht(k.exp.total)], ['จำนวน', `${k.exp.rows.length} เคส`], ...(k.exp.legacyCount ? [['ใส่ย้อนหลัง', `${k.exp.legacyCount} เคส`]] : [])], actions: n ? [{ label: `ใส่ข้อมูลย้อนหลังให้ Referral เก่า (${n} เคส)`, open: 'legacyexp' }] : [], cols: FU_COLS(), rows: fuRows(k.exp.rows) }; }
   if (id === 'legacyexp' && st.showExpense && D.store.clinic.data && D.store.tasks.data) { const list = legacyReferrals(); const done = list.filter((c) => hasAmt(legacyOf(c.id))); return { title: 'ข้อมูลย้อนหลัง · Referral เก่า', sub: 'Referral ที่ไม่มี Follow-up Card (ทุกช่วงเวลา)', summary: [['Referral เก่า', `${list.length} เคส`], ['ใส่ Expense แล้ว', `${done.length} เคส`], ['ใส่สถานะแล้ว', `${list.filter((c) => legacyOf(c.id)?.status).length} เคส`], ['รวม', baht(done.reduce((a, c) => a + Number(legacyOf(c.id).amount || 0), 0))]], cols: ['วันที่', 'ผู้รับบริการ', 'Diagnosis', 'Expense', 'Follow-up'], rows: legacyRows(list) }; }
-  if (id.startsWith('fu:') && k.fu) { const s = id.slice(3); const list = k.fu[s]; return { title: `Referral Follow-up · ${FU_LABEL[s === 'open' ? 'pending' : s]}`, sub: s === 'open' ? `ณ ${dateMedium(parseDay(st.to))}` : per, summary: [['จำนวน', `${list.length} เคส`]], cols: FU_COLS(), rows: fuRows(list) }; }
-  if (id === 'med:insp' && k.med) return { title: 'Inspection Completion', sub: per, summary: [['Card ครบกำหนด', `${k.med.due.length}`], ['เสร็จแล้ว', `${k.med.done.length}`], ['Procurement', `${k.med.procurement.length}`]], cols: ['Card', 'รอบ', 'ครบกำหนด', 'สถานะ', 'รายการ'], rows: taskRows([...k.med.due, ...k.med.procurement]) };
-  if (id === 'med:stock' && k.disc) return { title: 'Stock Discrepancy', sub: per, summary: [['ตรวจ', `${k.disc.stock.length} รายการ`], ['ไม่ตรง', `${k.disc.stockCount}`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.stock, 'stock') };
-  if (id === 'med:expiry' && k.disc) return { title: 'Expiry Discrepancy', sub: per, summary: [['ตรวจ', `${k.disc.expiry.length} รายการ`], ['ไม่ตรง', `${k.disc.expiryCount}`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.expiry, 'expiry') };
+  if (id.startsWith('fu:') && k.fu) { const s = id.slice(3); const list = k.fu[s]; return { title: `Referral Follow-up · ${FU_LABEL[s === 'open' ? 'pending' : s]}`, sub: `Referral ในงวด ${per}`, summary: [['จำนวน', `${list.length} เคส`], ['Total Referrals', `${k.fu.total} เคส`]], cols: FU_COLS(), rows: fuRows(list) }; }
+  if (id === 'med:insp' && k.med) return { title: 'Inspection Completion', sub: per, summary: [['Stock Inspection ครบกำหนด', `${k.med.due.length}`], ['เสร็จแล้ว', `${k.med.done.length}`]], cols: ['Card', 'รอบ', 'ครบกำหนด', 'สถานะ', 'รายการ'], rows: taskRows(k.med.due) };
+  if (id === 'med:stock' && k.disc) return { title: 'Stock Discrepancy', sub: per, summary: [['ยาหมดตอนตรวจ', `${k.disc.stockCount} รายการ`], ['ตรวจ Stock ทั้งหมด', `${k.disc.stock.length} รายการ`], ['คิดเป็น', k.disc.stockRate === null ? 'N/A' : `${f2(k.disc.stockRate)}%`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.stock.filter((x) => x.disc), 'stock') };
+  if (id === 'med:expiry' && k.disc) return { title: 'Expiry Discrepancy', sub: per, summary: [['ยาหมดอายุตอนตรวจ', `${k.disc.expiryCount} รายการ`], ['ตรวจ Expiry ทั้งหมด', `${k.disc.expiry.length} รายการ`], ['คิดเป็น', k.disc.expiryRate === null ? 'N/A' : `${f2(k.disc.expiryRate)}%`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.expiry.filter((x) => x.disc), 'expiry') };
   if (id.startsWith('co:') && k.co) {
     const s = id.slice(3);
     const [title, list] = s === 'work' ? ['Workload ในงวด', k.co.work] : s === 'completed' ? ['Completed', k.co.byStatus.completed] : s === 'open' ? ['Open ณ สิ้นงวด', k.co.open] : [wsOf(s.slice(3))?.label || '-', k.co.byWs[s.slice(3)] || []];
@@ -509,7 +516,7 @@ function legacyForm(c) {
   const x = legacyOf(c.id), visit = String(c.visitDate || '').slice(0, 10);
   return html`<form class="lx-form" data-lx>
     ${st.showExpense ? html`<label>Hospital Expense (บาท)<input type="number" min="0" step="0.01" inputmode="decimal" value="${hasAmt(x) ? x.amount : ''}" placeholder="ไม่ระบุ" data-amt></label>` : ''}
-    <label>Referral Follow-up<select data-lst>${[['', '— ยังไม่ระบุ —'], ['completed', 'Completed'], ['exception', 'Exception']].map(([v, l]) => html`<option value="${v}" ${(x?.status || '') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
+    <label>Referral Follow-up<select data-lst>${[['', '— ยังไม่ระบุ —'], ['completed', 'Completed'], ['exception', 'Not Available']].map(([v, l]) => html`<option value="${v}" ${(x?.status || '') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
     <label data-lcd-wrap ${x?.status ? '' : 'hidden'}>วันที่ปิดงาน<input type="date" value="${x?.closedDate || visit}" min="${visit}" max="${today()}" data-lcd></label>
     <button type="submit" class="btn primary">บันทึก</button>
   </form>`;

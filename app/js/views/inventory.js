@@ -2,14 +2,14 @@
 // ยา 1 รายการมีหลาย Lot (lots ในเอกสาร medicine) — รับเข้าระบุ Lot/วันหมดอายุ, จ่ายออกแบบ FEFO หรือเลือก Lot
 import { html, icon, $, $$, emptyState, skelLines, toast, busy, openLayer, confirmDialog } from '../core/ui.js';
 import { session } from '../core/session.js';
-import { setParams } from '../core/router.js';
+import { setParams, href } from '../core/router.js';
 import { dateShort, time, ymd, toDate } from '../core/format.js';
 import { medStatus } from '../core/clinical.js';
 import { systemColors, systemPill } from '../core/codes.js';
 import { EXPIRY_WARN_DAYS } from '../config.js';
 import * as api from '../data/api.js';
 import { refreshMedTasks } from '../data/med-tasks.js';
-import { isExpiredLot } from '../core/lots.js';
+import { isExpiredLot, nextLotNo } from '../core/lots.js';
 import { suggestQty } from '../core/safety-stock.js';
 import { SS_LEAD_TIME_WEEKS, SS_SERVICE_Z, SS_REVIEW_WEEKS, SS_HISTORY_WEEKS } from '../config.js';
 
@@ -44,6 +44,7 @@ export default {
         <div class="page-head">
           <div><h1>คลังยา</h1><p data-sub>กำลังโหลด...</p></div>
           <div class="tools">
+            ${session.staff.isAdmin ? html`<a class="btn" href="${href('procurement-settings')}">${icon('list')}ราคา / ใบสั่งยา</a>` : ''}
             <button type="button" class="btn" data-tx="dispense">${icon('upload')}จ่ายออก</button>
             <button type="button" class="btn primary" data-tx="receive">${icon('download')}รับยาเข้า</button>
           </div>
@@ -80,6 +81,7 @@ async function load() {
     st.meds = await api.listMedicines({ refresh: true });
     st.loadedAt = new Date();
   } catch (e) { console.error(e); st.err = true; }
+  if (!$('[data-stats]', root)) return; // ออกจากหน้าไปก่อนโหลดเสร็จ
   renderAll();
 }
 function sync() { setParams({ f: st.f === 'all' ? '' : st.f, type: st.type, sort: st.sort === 'action' ? '' : st.sort, q: st.q }); }
@@ -373,7 +375,7 @@ function openTx({ type, med = null, subType = '', qty = '', lotId = '' }) {
           <select class="input" data-med ${med ? 'disabled' : ''}><option value="">-- เลือกยา --</option>${st.meds.filter((m) => m.active || m.id === med?.id).map((m) => html`<option value="${m.id}">${m.name} · คงเหลือ ${m.qty} ${m.unit || ''}</option>`)}</select>
         </label>
         <div class="g2" data-rec-lot>
-          <label class="field"><span class="label">Lot No</span><input class="input" data-lotno placeholder="ตามที่พิมพ์บนกล่อง" autocomplete="off"></label>
+          <label class="field"><span class="label">Lot No</span><input class="input" data-lotno placeholder="เว้นว่าง = รันเลขอัตโนมัติ" autocomplete="off"></label>
           <label class="field"><span class="label">วันหมดอายุ <span class="req">*</span></span><input class="input num" type="date" data-expiry></label>
         </div>
         <label class="field" data-dis-lot><span class="label">Lot</span><select class="input" data-lot></select></label>
@@ -410,6 +412,7 @@ function openTx({ type, med = null, subType = '', qty = '', lotId = '' }) {
         q('[data-rec-lot]').hidden = !rec;
         q('[data-dis-lot]').hidden = rec;
         q('[data-unit]').textContent = m?.unit || '';
+        q('[data-lotno]').placeholder = m ? `อัตโนมัติ: ${nextLotNo(m.lots)} (หรือกรอกเลขบนกล่อง)` : 'เว้นว่าง = รันเลขอัตโนมัติ';
         const n = parseInt(state.qty, 10) || 0;
         const lot = !rec && lotOf();
         const base = lot ? lot.qty : m?.qty;
@@ -557,11 +560,13 @@ async function toggleActive(m) {
 /** ปรับครั้งเดียว: ยาคงเหลือ 0 ที่ไม่เคยรับ/จ่ายเลย → เสนอให้ตั้งเป็น Inactive (ทำแล้ว/ข้ามแล้ว จะไม่ถามอีก) */
 async function checkMigration() {
   const box = $('[data-mig]', root);
+  if (!box) return;
   let list;
   try {
     if ((await api.getMigrations()).inactiveZeroStock) return;
     list = await api.findDormantMedicines();
   } catch (e) { console.error('migration', e); return; }
+  if (!box.isConnected) return; // ออกจากหน้าไปแล้ว
   if (!root.isConnected) return;
   const finish = async (ids, btn) => {
     busy(btn, true, 'กำลังบันทึก...');

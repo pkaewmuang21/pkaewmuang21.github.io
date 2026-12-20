@@ -1,6 +1,6 @@
 // งานใน Task Center (ฟังแบบ real-time) — ใช้ร่วมกันระหว่างเมนูด้านซ้ายและหน้า Task Center
 //   followups : Referral Follow-up ของ location ปัจจุบัน
-//   tasks     : งานยา (Quarterly / Alert / Procurement) — คลังยาเป็นคลังรวม แสดงทุก location
+//   tasks     : งานยา (Quarterly / Alert / Procurement) — คลังยาเป็นคลังรวม แสดงทุก location · procurement 'sent' → status pending + rawStatus 'sent'
 //   coordinations : งานประสานงาน (Task 3) — status ใน store: pending (In Progress/Waiting) | completed · coStatus = สถานะจริง
 // ทุกงานมี kind = 'referral' | 'quarterly' | 'alert' | 'procurement' | 'coordination'
 import * as api from '../data/api.js';
@@ -35,7 +35,8 @@ function subscribeMed() {
   unsubMed && unsubMed();
   src.med = null; src.medErr = null;
   unsubMed = watchMedTasks(
-    (items) => { src.med = items.map((t) => ({ ...t, kind: t.type })); src.medErr = null; emit(); },
+    // procurement 'sent' (ส่งฝ่ายจัดซื้อแล้ว รอรับยา/จ่ายให้ site) ยังเป็นงานค้าง → status ใน store = pending · rawStatus = สถานะจริง
+    (items) => { src.med = items.map((t) => ({ ...t, kind: t.type, rawStatus: t.status, status: t.status === 'sent' ? 'pending' : t.status })); src.medErr = null; emit(); },
     (e) => { src.medErr = e; emit(); });
 }
 

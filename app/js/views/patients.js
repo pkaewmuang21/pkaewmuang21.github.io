@@ -91,7 +91,7 @@ export default {
 /* ---------------- data ---------------- */
 async function loadEmployees(refresh = false) {
   st.loadErr = false;
-  try { st.employees = await api.getEmployees({ refresh }); }
+  try { st.employees = await api.getEmployees({ refresh, onPartial: (l) => { st.employees = l; renderResults(); } }); }
   catch (e) { console.error(e); st.loadErr = true; }
   renderResults();
 }
@@ -131,7 +131,9 @@ function renderResults() {
     return;
   }
   const list = matches();
-  count.textContent = list.length ? `${st.q ? 'พบ' : 'พนักงานทั้งหมด'} ${list.length.toLocaleString('th-TH')} รายการ` : '';
+  const wait = st.employees.filter((e) => e.cn === null).length;
+  count.textContent = (list.length ? `${st.q ? 'พบ' : 'พนักงานทั้งหมด'} ${list.length.toLocaleString('th-TH')} รายการ` : '') + (wait ? ` · กำลังโหลด CN อีก ${wait} คน` : '');
+  if (!list.length && wait) { box.innerHTML = String(html`<p class="small muted" style="padding:8px 12px">ยังไม่พบ CN ${st.q} · กำลังโหลด CN อีก ${wait} คน…</p>`); return; }
   if (!list.length) {
     box.innerHTML = String(html`
       <div class="empty" style="padding:20px 8px;gap:8px">
@@ -146,7 +148,7 @@ function renderResults() {
   box.innerHTML = String(html`${list.map((e) => {
     const al = safetyState(e.allergies);
     return html`<button type="button" class="res${e.id === st.id ? ' on' : ''}" data-id="${e.id}">
-      <span style="flex:1;min-width:0"><span class="cn" style="display:block">${highlight(e.cn)}</span><span class="dept">${e.department || '-'}</span></span>
+      <span style="flex:1;min-width:0"><span class="cn" style="display:block">${e.cn === null ? '…' : highlight(e.cn)}</span><span class="dept">${e.department || '-'}</span></span>
       ${openQueueOf(e.id) ? html`<span class="pill violet">ในคิว #${openQueueOf(e.id).no}</span>` : ''}
       ${al.state === 'has' ? html`<span class="warn-ic" title="แพ้ยา/อาหาร: ${al.items.join(', ')}">${icon('alert')}</span>` : ''}
     </button>`;

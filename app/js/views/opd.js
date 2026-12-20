@@ -59,11 +59,13 @@ async function mountPicker() {
     if (!employees) { box.innerHTML = String(skelLines(3, 40)); return; }
     if (!q && !all) { count.textContent = ''; box.innerHTML = '<p class="small muted" style="padding:8px 12px">พิมพ์ CN เพื่อค้นหา หรือกด Enter เพื่อแสดงทั้งหมด</p>'; return; }
     const list = employees.filter((e) => !q || (e.cn || '').toLowerCase().includes(q)).sort((a, b) => (a.cn || '').localeCompare(b.cn || ''));
-    count.textContent = list.length ? `${q ? 'พบ' : 'พนักงานทั้งหมด'} ${list.length} รายการ` : '';
+    const wait = employees.filter((e) => e.cn === null).length;
+    count.textContent = (list.length ? `${q ? 'พบ' : 'พนักงานทั้งหมด'} ${list.length} รายการ` : '') + (wait ? ` · กำลังโหลด CN อีก ${wait} คน` : '');
     box.innerHTML = String(list.length ? html`${list.map((e) => {
       const al = safetyState(e.allergies);
-      return html`<button type="button" class="res" data-id="${e.id}"><span style="flex:1"><span class="cn" style="display:block">${e.cn}</span><span class="dept">${e.department || '-'}</span></span>${al.state === 'has' ? html`<span class="warn-ic">${icon('alert')}</span>` : ''}${icon('chevronRight', 'sm')}</button>`;
-    })}` : html`<p class="muted small" style="padding:8px 12px">ไม่พบ CN ${input.value.trim()} — <a href="${href('patients', { q: input.value.trim() })}">เพิ่มพนักงานใหม่</a></p>`);
+      return html`<button type="button" class="res" data-id="${e.id}"><span style="flex:1"><span class="cn" style="display:block">${e.cn ?? '…'}</span><span class="dept">${e.department || '-'}</span></span>${al.state === 'has' ? html`<span class="warn-ic">${icon('alert')}</span>` : ''}${icon('chevronRight', 'sm')}</button>`;
+    })}` : wait ? html`<p class="muted small" style="padding:8px 12px">ยังไม่พบ CN ${input.value.trim()} · กำลังโหลด CN อีก ${wait} คน…</p>`
+      : html`<p class="muted small" style="padding:8px 12px">ไม่พบ CN ${input.value.trim()} — <a href="${href('patients', { q: input.value.trim() })}">เพิ่มพนักงานใหม่</a></p>`);
   };
   input.addEventListener('input', () => { if (!input.value.trim()) all = false; render(); });
   input.addEventListener('keydown', (e) => {
@@ -73,7 +75,7 @@ async function mountPicker() {
   });
   box.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) go('opd', { emp: b.dataset.id }); });
   render();
-  try { employees = await api.getEmployees(); render(); }
+  try { employees = await api.getEmployees({ onPartial: (l) => { employees = l; if (box.isConnected) render(); } }); if (box.isConnected) render(); }
   catch { box.innerHTML = String(emptyState({ ic: 'wifiOff', err: true, title: 'โหลดรายชื่อไม่สำเร็จ' })); }
 }
 

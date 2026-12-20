@@ -56,15 +56,17 @@ export function openQueueRegister({ employeeId = '', onAdded } = {}) {
         list = text || f.all ? employees.filter((e) => !text || (e.cn || '').toLowerCase().includes(text)).sort((a, b) => (a.cn || '').localeCompare(b.cn || '')) : [];
         act = Math.min(act, Math.max(0, list.length - 1));
         q('[data-count]').textContent = text || f.all ? `${list.length} รายการ` : '';
+        const wait = employees.filter((e) => e.cn === null).length;
+        if (wait && (text || f.all)) q('[data-count]').textContent += ` · กำลังโหลด CN อีก ${wait} คน`;
         if (!text && !f.all) { res.innerHTML = '<p class="small muted" style="padding:8px 12px">พิมพ์ CN เพื่อค้นหา หรือกด Enter เพื่อแสดงทั้งหมด</p>'; return; }
-        if (!list.length) { res.innerHTML = String(html`<p class="small muted" style="padding:8px 12px">ไม่พบ CN ${f.q}</p>`); return; }
+        if (!list.length) { res.innerHTML = String(html`<p class="small muted" style="padding:8px 12px">${wait ? `ยังไม่พบ CN ${f.q} · กำลังโหลด CN อีก ${wait} คน…` : `ไม่พบ CN ${f.q}`}</p>`); return; }
         const i = text ? (s) => { const k = s.toLowerCase().indexOf(text); return k < 0 ? html`${s}` : html`${s.slice(0, k)}<mark>${s.slice(k, k + text.length)}</mark>${s.slice(k + text.length)}`; } : (s) => s;
         res.innerHTML = String(html`${list.map((e, k) => {
           const inQ = openQ.get(e.id);
           const al = safetyState(e.allergies);
           const age = ageYears(e.birthdate);
           return html`<button type="button" class="res${f.emp?.id === e.id ? ' on' : ''}${k === act ? ' act' : ''}" data-id="${e.id}" ${inQ ? 'disabled' : ''} style="${k === act && !f.emp ? 'background:var(--sunken)' : ''}">
-            <span style="flex:1;min-width:0"><span class="cn" style="display:block">${i(e.cn)}</span><span class="dept">${[e.department, age !== null ? `${age} ปี` : ''].filter(Boolean).join(' · ')}</span></span>
+            <span style="flex:1;min-width:0"><span class="cn" style="display:block">${e.cn === null ? '…' : i(e.cn)}</span><span class="dept">${[e.department, age !== null ? `${age} ปี` : ''].filter(Boolean).join(' · ')}</span></span>
             ${inQ ? html`<span class="pill violet">อยู่ในคิว #${inQ.no}</span>` : al.state === 'has' ? html`<span class="pill danger">${icon('alert')}แพ้ยา</span>` : ''}
           </button>`;
         })}`);
@@ -100,8 +102,8 @@ export function openQueueRegister({ employeeId = '', onAdded } = {}) {
         right.innerHTML = String(html`
           <div style="display:flex;flex-direction:column;gap:10px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-              <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="cn" style="font-size:20px">${p.cn}</span><span class="muted">${[p.department, age !== null ? `${age} ปี` : '', p.phone ? phone(p.phone) : ''].filter(Boolean).join(' · ')}</span></div>
-              <a href="${href('patients', { q: p.cn, id: p.id })}" class="small" data-close data-hist>ดูประวัติ</a>
+              <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="cn" style="font-size:20px">${p.cn ?? '…'}</span><span class="muted">${[p.department, age !== null ? `${age} ปี` : '', p.phone ? phone(p.phone) : ''].filter(Boolean).join(' · ')}</span></div>
+              <a href="${href('patients', { q: p.cn || '', id: p.id })}" class="small" data-close data-hist>ดูประวัติ</a>
             </div>
             <div class="safety${al.state === 'has' ? '' : ' calm'}" role="${al.state === 'has' ? 'alert' : 'note'}">
               ${al.state === 'has' ? html`<span class="it">${icon('alert')}แพ้ยา/อาหาร <span>${al.items.join(', ')}</span></span>` : html`<span class="it" style="color:${al.state === 'none' ? 'var(--ok)' : 'var(--caution)'}">${icon(al.state === 'none' ? 'check' : 'alertCircle')}แพ้ยา/อาหาร <span>${al.state === 'none' ? 'ไม่มี' : 'ยังไม่ระบุ'}</span></span>`}
@@ -168,7 +170,9 @@ export function openQueueRegister({ employeeId = '', onAdded } = {}) {
       });
 
       renderResults(); renderRight();
-      employees = await api.getEmployees().catch(() => []);
+      // ถ้าเปิดมาพร้อมพนักงาน (employeeId) ต้องรอ CN ครบ · ไม่งั้นแสดงรายชื่อ + CN จาก cache ก่อนแล้วเติมตามมา
+      employees = await api.getEmployees(employeeId ? {} : { onPartial: (l) => { employees = l; if (box.isConnected) renderResults(); } }).catch(() => []);
+      if (!box.isConnected) return;
       if (employeeId) {
         let emp = employees.find((e) => e.id === employeeId);
         if (!emp) { emp = await api.getEmployee(employeeId).catch(() => null); if (emp) employees.push(emp); }

@@ -171,6 +171,8 @@ export function openPatientForm({ patient = null, cn = '', employees = [], onSav
       function hideErr(k) { const e = q(`[data-err="${k}"]`); if (e) e.hidden = true; }
       const save = async () => {
         let ok = true;
+        // ตรวจ CN ซ้ำต้องใช้รายชื่อที่ถอดรหัสครบ (หน้าอาจเปิดฟอร์มตอน CN ยังโหลดไม่ครบ)
+        if (!employees.length || employees.some((e) => e.cn === null)) employees = await api.getEmployees().catch(() => employees);
         if (!f.cn) { showErr('cn', 'กรุณากรอก CN'); ok = false; } else if (dup()) { showErr('cn', 'CN นี้มีในระบบแล้ว'); ok = false; }
         if (!f.department) { showErr('department', 'กรุณาเลือกแผนก'); ok = false; } else hideErr('department');
         for (const k of ['allergy', 'disease']) {

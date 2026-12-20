@@ -81,7 +81,7 @@ export function confirmDialog({ title, message = '', okText = 'ยืนยั�
       size: 'sm',
       content: html`
         <div class="modal-b" style="display:flex;flex-direction:column;gap:8px;padding-top:24px">
-          <h2>${title}</h2>${message ? html`<p class="muted">${message}</p>` : ''}
+          <h2>${title}</h2>${message ? html`<p class="muted" style="white-space:pre-line">${message}</p>` : ''}
         </div>
         <div class="modal-f" style="background:#fff;border-top:0">
           <button type="button" class="btn ghost" data-close>${cancelText}</button>

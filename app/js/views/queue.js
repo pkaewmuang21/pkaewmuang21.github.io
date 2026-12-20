@@ -88,7 +88,8 @@ async function loadPatients() {
   if (!missing.length || loadingPatients) return;
   loadingPatients = true;
   try {
-    const all = await api.getEmployees();
+    // ได้รายชื่อ + CN จาก cache ก่อน → แสดงเลย (คนที่ยังถอดรหัสไม่เสร็จแสดง '…' แล้วเติมเอง)
+    const all = await api.getEmployees({ onPartial: (l) => { l.forEach((e) => st.emp.set(e.id, e)); if (root.isConnected) render(); } });
     all.forEach((e) => st.emp.set(e.id, e));
     for (const id of missing) if (!st.emp.has(id)) { const e = await api.getEmployee(id).catch(() => null); st.emp.set(id, e || { id, cn: '?', department: '' }); }
   } finally { loadingPatients = false; }
