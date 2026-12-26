@@ -16,6 +16,8 @@ export const makeIsOpen = (openWeekdays, holidays) => (d) => openWeekdays.includ
 
 /* ---------------- Section 01 ---------------- */
 export const isAccident = (c) => serviceOf(c.serviceType)?.key === 'accident';
+/** Observe = ประเภทบริการ "ใช้ห้องสังเกตอาการ" */
+export const isObserve = (c) => serviceOf(c.serviceType)?.key === 'observeRoom';
 export const isEmergency = (c) => [1, 2].includes(esiOf(c.esiTriage)?.n);
 
 export function clinical(cards, from, to, isOpen) {
@@ -28,15 +30,16 @@ export function clinical(cards, from, to, isOpen) {
     visits, opDays, hasData: visits.length > 0,
     total: visits.length,
     avgDaily: opDays.length ? r2(visits.length / opDays.length) : null, // null = N/A
-    referrals, accident: visits.filter(isAccident), emergency: visits.filter(isEmergency),
+    referrals, observe: visits.filter(isObserve), accident: visits.filter(isAccident), emergency: visits.filter(isEmergency),
     top5: [...dx.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value || a.label.localeCompare(b.label)).slice(0, 5),
   };
 }
 
-/** Service Trend: 1–31 วัน = รายวัน · 32–90 = รายสัปดาห์ · >90 = รายเดือน (ช่วงไม่เต็มนับเฉพาะวันใน Reporting Period · วันปิดไม่แสดงเป็น 0) */
-export function trend(visits, from, to, isOpen) {
+/** Service Trend: 1–31 วัน = รายวัน · 32–90 = รายสัปดาห์ · >90 = รายเดือน (ช่วงไม่เต็มนับเฉพาะวันใน Reporting Period · วันปิดไม่แสดงเป็น 0)
+ *  granFixed = ใช้ความละเอียดเดียวกับงวดหลัก (งวดเทียบ) */
+export function trend(visits, from, to, isOpen, granFixed = '') {
   const days = daysBetween(from, to);
-  const gran = days.length <= 31 ? 'day' : days.length <= 90 ? 'week' : 'month';
+  const gran = granFixed || (days.length <= 31 ? 'day' : days.length <= 90 ? 'week' : 'month');
   const count = new Map();
   visits.forEach((c) => { const d = day(c.visitDate); count.set(d, (count.get(d) || 0) + 1); });
   const keyOf = (d) => {

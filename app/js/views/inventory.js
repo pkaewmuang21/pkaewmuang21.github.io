@@ -11,7 +11,7 @@ import * as api from '../data/api.js';
 import { refreshMedTasks } from '../data/med-tasks.js';
 import { isExpiredLot, nextLotNo } from '../core/lots.js';
 import { suggestQty } from '../core/safety-stock.js';
-import { SS_LEAD_TIME_WEEKS, SS_SERVICE_Z, SS_REVIEW_WEEKS, SS_HISTORY_WEEKS } from '../config.js';
+import { SS_LEAD_TIME_WEEKS, SS_HISTORY_WEEKS } from '../config.js';
 
 const FILTERS = [
   { id: 'all', label: 'ทั้งหมด' },
@@ -217,7 +217,7 @@ function row(m) {
 const lotCount = (m) => m.lots.filter((l) => l.qty > 0).length;
 const lotLabel = (l) => (l.lotNo ? `Lot ${l.lotNo}` : 'Lot ไม่ระบุเลข');
 
-/** ค่าที่คำนวณจากการจ่ายให้ผู้ป่วยย้อนหลัง + วิธีคิด */
+/** ค่าที่คำนวณจากการจ่ายให้ผู้ป่วยย้อนหลัง */
 function ssHtml(m) {
   const r = m.reorder;
   if (!r) return html`<p class="small muted">คำนวณไม่ได้ (โหลดประวัติการจ่ายไม่สำเร็จ) — ใช้เกณฑ์เดิม</p>`;
@@ -233,9 +233,7 @@ function ssHtml(m) {
       ${cell('ควรสั่งตอนนี้', suggestQty(m).toLocaleString('th-TH'), `คงเหลือ ${m.qty.toLocaleString('th-TH')}`, suggestQty(m) ? 'buy' : '')}
     </div>
     ${r.avgWk ? html`<div class="small muted ss-f">
-      SS = ${SS_SERVICE_Z} × ${f(r.sdWk)} × √${SS_LEAD_TIME_WEEKS} = ${r.ss} · ROP = ${f(r.avgWk)} × ${SS_LEAD_TIME_WEEKS} + ${r.ss} = ${r.calcRop}
-      · เป้าหมาย = ${f(r.avgWk)} × ${f(SS_REVIEW_WEEKS + SS_LEAD_TIME_WEEKS)} + ${SS_SERVICE_Z} × ${f(r.sdWk)} × √${f(SS_REVIEW_WEEKS + SS_LEAD_TIME_WEEKS)} = ${r.calcTarget}
-      <br>จากการจ่ายให้ผู้ป่วย + จ่ายให้สาขาอื่น ${r.weeks} สัปดาห์ล่าสุด · ระดับบริการ 95% · รอยา ${SS_LEAD_TIME_WEEKS} สัปดาห์ · สั่งซื้อทุก 2 เดือน</div>`
+      จากการจ่ายให้ผู้ป่วย + จ่ายให้สาขาอื่น ${r.weeks} สัปดาห์ล่าสุด · ระดับบริการ 95% · รอยา ${SS_LEAD_TIME_WEEKS} สัปดาห์ · สั่งซื้อทุก 2 เดือน</div>`
       : html`<div class="small muted ss-f">ไม่มีการจ่ายให้ผู้ป่วย/สาขาอื่นใน ${SS_HISTORY_WEEKS} สัปดาห์ล่าสุด — ตั้ง “จุดสั่งซื้อขั้นต่ำ” เองได้ (เช่น ยาฉุกเฉินที่ต้องมีติดคลัง)</div>`}
     <div style="margin-top:8px"><button type="button" class="btn sm" data-act="minstock">${icon('edit', 'sm')}${r.minStock ? `จุดสั่งซื้อขั้นต่ำ: ${r.minStock} ${u}` : 'ตั้งจุดสั่งซื้อขั้นต่ำเอง'}</button></div>
   </div>`;

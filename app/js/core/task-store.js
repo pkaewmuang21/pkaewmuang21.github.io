@@ -1,6 +1,6 @@
 // งานใน Task Center (ฟังแบบ real-time) — ใช้ร่วมกันระหว่างเมนูด้านซ้ายและหน้า Task Center
 //   followups : Referral Follow-up ของ location ปัจจุบัน
-//   tasks     : งานยา (Quarterly / Alert / Procurement) — คลังยาเป็นคลังรวม แสดงทุก location · procurement 'sent' → status pending + rawStatus 'sent'
+//   tasks     : งานยา (Stock Inspection / Alert / Procurement) — คลังยาเป็นคลังรวม แสดงทุก location · procurement 'sent' → status pending + rawStatus 'sent'
 //   coordinations : งานประสานงาน (Task 3) — status ใน store: pending (In Progress/Waiting) | completed · coStatus = สถานะจริง
 // ทุกงานมี kind = 'referral' | 'quarterly' | 'alert' | 'procurement' | 'coordination'
 import * as api from '../data/api.js';

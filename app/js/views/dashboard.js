@@ -93,6 +93,7 @@ function compute() {
     out.cur = C.clinical(clinic.cards, st.from, st.to, isOpen);
     out.cmp = C.clinical(clinic.cards, st.cfrom, st.cto, isOpen);
     out.trend = C.trend(out.cur.visits, st.from, st.to, isOpen);
+    out.trendCmp = C.trend(out.cmp.visits, st.cfrom, st.cto, isOpen, out.trend.gran);
   }
   if (tasks) {
     // ฐาน = Total Referrals ในงวด (ต้องมีข้อมูลบันทึกการรักษา)
@@ -233,6 +234,7 @@ function sec1(k) {
   const tiles = [
     tile({ ic: 'stethoscope', label: 'Total Visits', value: num(c.total), sub: cmpHtml(cmp(c.total, p.total)), open: 'visits' }),
     tile({ ic: 'calendar', label: 'Avg. Daily Visits', value: c.avgDaily === null ? 'N/A' : f2(c.avgDaily), sub: c.avgDaily === null ? html`<span class="nt">ไม่มีวันเปิดบริการ</span>` : cmpHtml(C.compare(c.avgDaily, p.avgDaily, c.hasData, p.hasData && p.avgDaily !== null)), open: 'avg' }),
+    tile({ ic: 'bed', label: 'Observe', value: num(c.observe.length), sub: cmpHtml(cmp(c.observe.length, p.observe.length)), open: 'observe' }),
     tile({ ic: 'alert', warn: true, label: 'Accident Cases', value: num(c.accident.length), sub: cmpHtml(cmp(c.accident.length, p.accident.length)), open: 'accident' }),
     tile({ ic: 'siren', warn: true, label: 'Emergency Cases', value: num(c.emergency.length), sub: cmpHtml(cmp(c.emergency.length, p.emergency.length)), open: 'emergency' }),
     tile({ ic: 'ambulance', label: 'Total Referrals', value: num(c.referrals.length), open: 'referrals' }),
@@ -241,11 +243,12 @@ function sec1(k) {
   const tot = c.total;
   const maxDx = Math.max(1, ...c.top5.map((d) => d.value));
   return html`<div class="dbody">
-    <div class="dtiles" style="--n:${tiles.length}">${tiles}</div>
+    <div class="dtiles kpis" style="--n:${tiles.length}">${tiles}</div>
     <div class="dash-split">
       <div class="dash-chart">
         <div class="ch-hd"><b>Service Trend (${{ day: 'รายวัน', week: 'รายสัปดาห์', month: 'รายเดือน' }[k.trend.gran]})</b>${trendPeak(k.trend)}</div>
-        ${trendSvg(k.trend)}
+        ${trendLegend(k.trendCmp)}
+        ${trendSvg(k.trend, k.trendCmp)}
       </div>
       <div class="dash-dx">
         <div class="ch-hd"><b>Top 5 Diagnosis</b></div>
@@ -263,23 +266,33 @@ function trendPeak(t) {
   const pk = t.buckets.reduce((m, b) => (b.n > m.n ? b : m), t.buckets[0]);
   return html`<span class="ch-sub">รวม ${num(n)} ครั้ง · สูงสุด ${num(pk.n)} (${bucketLabel(pk, t.gran)})</span>`;
 }
-function trendSvg(t) {
-  const B = t.buckets;
+/** เส้น = งวดที่เลือก · พื้นแรเงา = งวดเทียบ วางตามลำดับช่วง (วันเปิดที่ 1 เทียบวันเปิดที่ 1) · งวดเทียบยาวกว่า = แรเงาเลยปลายเส้นไป */
+function trendSvg(t, cmp) {
+  const B = t.buckets, P = cmp?.buckets.some((b) => b.n) ? cmp.buckets : [];
   if (!B.length || !B.some((b) => b.n)) return html`<div class="dash-wait">No Data Available</div>`;
   const W = 520, H = 200, x0 = 34, x1 = W - 10, y0 = 14, y1 = H - 26;
-  const max = niceMax(Math.max(...B.map((b) => b.n)));
-  const X = (i) => (B.length === 1 ? (x0 + x1) / 2 : x0 + (i * (x1 - x0)) / (B.length - 1));
+  const N = Math.max(B.length, P.length);
+  const max = niceMax(Math.max(...B.map((b) => b.n), ...P.map((b) => b.n)));
+  const X = (i) => (N === 1 ? (x0 + x1) / 2 : x0 + (i * (x1 - x0)) / (N - 1));
   const Y = (v) => y1 - (v / max) * (y1 - y0);
   const ticks = [0, max / 2, max];
-  const pts = B.map((b, i) => `${X(i).toFixed(1)},${Y(b.n).toFixed(1)}`).join(' ');
-  const lbl = B.length === 1 ? [0] : [0, Math.floor((B.length - 1) / 2), B.length - 1];
-  return raw(`<svg class="dash-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="จำนวนผู้รับบริการ ${rangeText(st.from, st.to)}">
+  const pt = (b, i) => `${X(i).toFixed(1)},${Y(b.n).toFixed(1)}`;
+  const name = (b) => `${bucketLabel(b, t.gran)}${b.from !== b.to ? ` – ${dateShort(parseDay(b.to))}` : ''}`;
+  // งวดเทียบมีช่วงเดียว → แรเงาเป็นแท่ง
+  const area = P.length === 1 ? `M${X(0) - 14},${y1}V${Y(P[0].n)}H${X(0) + 14}V${y1}Z` : P.length ? `M${X(0)},${y1}L${P.map(pt).join('L')}L${X(P.length - 1)},${y1}Z` : '';
+  const last = B.length - 1;
+  const lbl = [...new Set([0, Math.floor(last / 2), last])].filter((i) => i === 0 || (X(i) - X(0) >= 70 && (i === last || X(last) - X(i) >= 70)));
+  return raw(`<svg class="dash-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="จำนวนผู้รับบริการ ${rangeText(st.from, st.to)}${P.length ? ` เทียบกับ ${rangeText(st.cfrom, st.cto)}` : ''}">
     ${ticks.map((v) => `<line x1="${x0}" x2="${x1}" y1="${Y(v)}" y2="${Y(v)}" class="g"/><text x="${x0 - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
-    <polyline points="${pts}" class="ln"/>
-    ${B.map((b, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(b.n).toFixed(1)}" r="${B.length > 40 ? 2 : 3.2}" class="pt" data-open="trend:${b.key}"><title>${esc(bucketLabel(b, t.gran))}${b.from !== b.to ? ` – ${esc(dateShort(parseDay(b.to)))}` : ''}: ${b.n} ครั้ง</title></circle>`).join('')}
-    ${lbl.map((i, j) => `<text x="${X(i)}" y="${H - 6}" text-anchor="${B.length === 1 ? 'middle' : j === 0 ? 'start' : j === lbl.length - 1 ? 'end' : 'middle'}">${esc(bucketLabel(B[i], t.gran))}</text>`).join('')}
+    ${area ? `<path d="${area}" class="ar"/>${P.length > 1 ? `<polyline points="${P.map(pt).join(' ')}" class="arl"/>` : ''}` : ''}
+    ${P.map((b, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(b.n).toFixed(1)}" r="5" class="ah"><title>งวดเทียบ ${esc(name(b))}: ${b.n} ครั้ง</title></circle>`).join('')}
+    <polyline points="${B.map(pt).join(' ')}" class="ln"/>
+    ${B.map((b, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(b.n).toFixed(1)}" r="${N > 40 ? 2 : 3.2}" class="pt" data-open="trend:${b.key}"><title>${esc(name(b))}: ${b.n} ครั้ง${P[i] ? `\nงวดเทียบ ${esc(name(P[i]))}: ${P[i].n} ครั้ง` : ''}</title></circle>`).join('')}
+    ${lbl.map((i) => `<text x="${X(i)}" y="${H - 6}" text-anchor="${N === 1 ? 'middle' : i === 0 ? 'start' : i === N - 1 ? 'end' : 'middle'}">${esc(bucketLabel(B[i], t.gran))}</text>`).join('')}
   </svg>`);
 }
+const trendLegend = (cmp) => html`<div class="tr-lg"><span><i class="l"></i>${rangeText(st.from, st.to)}</span>${cmp?.buckets.some((b) => b.n)
+  ? html`<span><i class="a"></i>เทียบกับ ${rangeText(st.cfrom, st.cto)}</span>` : html`<span class="nt">ไม่มีข้อมูลงวดเทียบ</span>`}</div>`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function niceMax(v) { for (const x of [4, 6, 10, 16, 20, 30, 40, 60, 80, 100]) if (v <= x) return x; const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p) * p; }
 
@@ -312,9 +325,9 @@ function sec3(k) {
   const max = Math.max(1, ...WORKSTREAMS.map((w) => co.byWs[w.id].length));
   return html`<div class="dbody">
     <div class="dtiles three">
-      ${tile({ label: 'Workload ในงวด', value: num(co.work.length), open: 'co:work', small: true })}
+      ${tile({ label: 'Total', value: num(co.work.length), open: 'co:work', small: true })}
       ${tile({ label: 'Completed', value: html`<span class="c-ok">${num(co.byStatus.completed.length)}</span>`, open: 'co:completed', small: true })}
-      ${tile({ label: 'Open ณ สิ้นงวด', value: html`<span class="c-info">${num(co.open.length)}</span>`, open: 'co:open', small: true })}
+      ${tile({ label: 'Pending', value: html`<span class="c-info">${num(co.open.length)}</span>`, open: 'co:open', small: true })}
     </div>
     <div class="ws-bars">${WORKSTREAMS.map((w) => html`<button type="button" class="ws-row" data-open="co:ws:${w.id}"><span>${w.label}</span><span class="ws-bar"><span style="width:${(co.byWs[w.id].length / max) * 100}%"></span></span><b>${num(co.byWs[w.id].length)}</b></button>`)}</div>
   </div>`;
@@ -471,6 +484,7 @@ function drawerSpec(id) {
   if (!k) return null;
   if (id === 'visits' && k.cur) return v('Total Visits', k.cur.visits, [['เทียบงวดก่อน', `${num(k.cmp.total)} ครั้ง`]]);
   if (id === 'avg' && k.cur) return v('Avg. Daily Visits', k.cur.visits, [['วันเปิดบริการ', `${k.cur.opDays.length} วัน${st.calOk ? '' : ' (โหลดวันหยุดไม่ได้)'}`], ['เฉลี่ย/วัน', k.cur.avgDaily === null ? 'N/A' : f2(k.cur.avgDaily)]]);
+  if (id === 'observe' && k.cur) return v('Observe (ใช้ห้องสังเกตอาการ)', k.cur.observe, [['เทียบงวดก่อน', `${num(k.cmp.observe.length)} ครั้ง`]]);
   if (id === 'accident' && k.cur) return v('Accident Cases', k.cur.accident);
   if (id === 'emergency' && k.cur) return v('Emergency Cases (ESI 1–2)', k.cur.emergency);
   if (id === 'referrals' && k.cur) return { title: 'Total Referrals', sub: per, summary: [['จำนวน', `${num(k.cur.referrals.length)} ครั้ง`], ...(D.store.tasks.data ? [['Referral เก่า (ไม่มี Card)', `${k.cur.referrals.filter((c) => !fuCardOf(c.id)).length}`]] : [])], cols: REF_COLS, rows: referralRows(k.cur.referrals) };
@@ -484,7 +498,7 @@ function drawerSpec(id) {
   if (id === 'med:expiry' && k.disc) return { title: 'Expiry Discrepancy', sub: per, summary: [['ยาหมดอายุตอนตรวจ', `${k.disc.expiryCount} รายการ`], ['ตรวจ Expiry ทั้งหมด', `${k.disc.expiry.length} รายการ`], ['คิดเป็น', k.disc.expiryRate === null ? 'N/A' : `${f2(k.disc.expiryRate)}%`]], cols: ['วันที่ตรวจ', 'ยา', 'ผล', 'รอบ', 'ผู้ตรวจ'], rows: discRows(k.disc.expiry.filter((x) => x.disc), 'expiry') };
   if (id.startsWith('co:') && k.co) {
     const s = id.slice(3);
-    const [title, list] = s === 'work' ? ['Workload ในงวด', k.co.work] : s === 'completed' ? ['Completed', k.co.byStatus.completed] : s === 'open' ? ['Open ณ สิ้นงวด', k.co.open] : [wsOf(s.slice(3))?.label || '-', k.co.byWs[s.slice(3)] || []];
+    const [title, list] = s === 'work' ? ['Total', k.co.work] : s === 'completed' ? ['Completed', k.co.byStatus.completed] : s === 'open' ? ['Pending', k.co.open] : [wsOf(s.slice(3))?.label || '-', k.co.byWs[s.slice(3)] || []];
     return { title: `Coordination · ${title}`, sub: s === 'open' ? `ณ ${dateMedium(parseDay(st.to))}` : per, summary: [['จำนวน', `${list.length} เคส`]], cols: ['Code', 'Workstream', 'เรื่อง', 'ผู้ประสานงาน', 'สถานะ'], rows: coRows(list) };
   }
   if (id.startsWith('oa:') && k.oa) { const t = D.OTHER_ACTIVITY_TYPES[Number(id.slice(3))]; const list = k.oa[t]; if (list) return { title: `Other Activities · ${t}`, sub: per, summary: [['จำนวน', `${list.length} เคส`], ['แหล่งข้อมูล', 'Coordination ที่ติดแท็ก']], cols: ['Code', 'Workstream', 'เรื่อง', 'ผู้ประสานงาน', 'สถานะ'], rows: coRows(list) }; }
@@ -670,7 +684,7 @@ async function exportFile(fmt, btn) {
 
 /** กราฟ SVG ใช้สไตล์จาก class ใน app.css ซึ่ง html-to-image ไม่ได้คัดลอกให้ลูกของ <svg> ครบ
  *  (เส้นกราฟจึงกลายเป็นรูปทึบสีดำ) → เขียน computed style ลง style="" ของสำเนาที่ใช้จับภาพ */
-const SVG_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'font-size', 'font-weight', 'font-family'];
+const SVG_PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'font-size', 'font-weight', 'font-family'];
 function inlineSvgStyles(el) {
   $$('svg *', el).forEach((n) => {
     const cs = getComputedStyle(n);

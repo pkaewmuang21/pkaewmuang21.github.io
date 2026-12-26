@@ -1,5 +1,6 @@
 // งานยา (Task 2) ใน Task Center — collection ใหม่ `tasks` และ `taskMeta/alerts`
-//   quarterly   : Quarterly Full Stock Inspection (id quarterly_YYYY-Qn) — ตรวจ Stock + Expiry ราย Lot ทุกรายการ
+//   quarterly   : Monthly Full Stock Inspection (id inspection_YYYY-MM) — ตรวจ Stock + Expiry ราย Lot ทุกรายการ
+//                 เดิมตรวจรายไตรมาส (id quarterly_YYYY-Qn) — คง type 'quarterly' ไว้ให้ใช้กับประวัติ/Dashboard เดิมได้
 //   alert       : Alert-triggered Inspection — Low Stock / Near Expiry → Include in Next Procurement / Do Not Include
 //   procurement : Medication Procurement Cycle (id procurement_YYYY-MM) — รวมรายการ แล้วติ๊ก "ส่งให้ฝ่ายจัดซื้อแล้ว"
 //                 ใบสั่งยาหลาย site: ส่งแล้วเป็น 'sent' → รับยาเข้า + จ่ายให้ site ครบ → 'completed' (ดู Procurement หลาย site)
@@ -30,11 +31,11 @@ export function watchMedTasks(onData, onError) {
 
 /* ---------------- รอบงาน ---------------- */
 const lastDay = (y, m) => new Date(y, m, 0).getDate();
-/** รอบ Quarterly ที่เปิดอยู่วันนี้ (วันที่ 23 – สิ้นเดือนของ มี.ค./มิ.ย./ก.ย./ธ.ค.) หรือ null */
-export function quarterlyWindow(d = new Date()) {
+/** รอบตรวจคลังยาที่เปิดอยู่วันนี้ (วันที่ 23 – สิ้นเดือน ทุกเดือน) หรือ null · legacyId = Card รายไตรมาสเดิมของเดือนเดียวกัน (มีแล้วไม่สร้างซ้ำ) */
+export function inspectionWindow(d = new Date()) {
   const y = d.getFullYear(), m = d.getMonth() + 1;
-  if (m % 3 !== 0 || d.getDate() < QUARTERLY_INSPECTION_DAY) return null;
-  return { id: `quarterly_${y}-Q${m / 3}`, period: `${y}-Q${m / 3}`, startDate: `${y}-${pad(m)}-${pad(QUARTERLY_INSPECTION_DAY)}`, dueDate: `${y}-${pad(m)}-${lastDay(y, m)}` };
+  if (d.getDate() < QUARTERLY_INSPECTION_DAY) return null;
+  return { id: `inspection_${y}-${pad(m)}`, period: `${y}-${pad(m)}`, legacyId: m % 3 === 0 ? `quarterly_${y}-Q${m / 3}` : '', startDate: `${y}-${pad(m)}-${pad(QUARTERLY_INSPECTION_DAY)}`, dueDate: `${y}-${pad(m)}-${lastDay(y, m)}` };
 }
 /** รอบจัดซื้อที่เปิดอยู่วันนี้ (ทั้งเดือนของเดือนที่กำหนด) หรือ null */
 export function procurementWindow(d = new Date()) {
@@ -46,6 +47,7 @@ export function procurementWindow(d = new Date()) {
 async function createOnce(win, build) {
   const ref = col().doc(win.id);
   if ((await ref.get()).exists) return false;
+  if (win.legacyId && (await col().doc(win.legacyId).get()).exists) return false;
   const data = await build();
   return db().runTransaction(async (tx) => {
     if ((await tx.get(ref)).exists) return false;
@@ -56,7 +58,7 @@ async function createOnce(win, build) {
 
 /** สร้าง Card ตามรอบ (ถ้ายังไม่มี) — เรียกตอนเปิดแอป */
 export async function ensureScheduledTasks() {
-  const q = quarterlyWindow(), p = procurementWindow();
+  const q = inspectionWindow(), p = procurementWindow();
   if (q) {
     await createOnce(q, async () => {
       // Fixed Inspection List = ยาทุกรายการที่ใช้งาน (ไม่รวม Inactive) ใน HQ Inventory ณ วันที่สร้าง Card
@@ -78,26 +80,33 @@ export function currentAlerts(meds) {
     for (const l of m.lots || []) {
       if (!(l.qty > 0) || !l.expiry) continue;
       const d = daysTo(l.expiry);
-      if (d !== null && d <= EXPIRY_WARN_DAYS) out.push({ key: `exp:${m.id}:${l.id}`, kind: 'exp', medId: m.id, name: m.name || '', unit: m.unit || '', qty: l.qty, lotId: l.id, lotNo: l.lotNo || '', expiry: l.expiry, rop: m.reorder?.rop ?? LOW_STOCK });
+      if (d !== null && d <= EXPIRY_WARN_DAYS) out.push({ key: `exp:${m.id}:${l.id}`, kind: 'exp', medId: m.id, name: m.name || '', unit: m.unit || '', qty: l.qty, total: m.qty, lotId: l.id, lotNo: l.lotNo || '', expiry: l.expiry, rop: m.reorder?.rop ?? LOW_STOCK });
     }
   }
   return out;
 }
 
-let syncing = null;
+let syncing = null, syncAgain = null;
 /**
  * ตรวจ Alert แล้วสร้าง/เพิ่มรายการใน Card — กันซ้ำด้วย taskMeta/alerts.keys (Alert ที่สร้างงานแล้ว)
  * Alert ที่หายไป (เติมยา/ตัดยาออกแล้ว) ถูกลบจาก keys → ถ้ากลับมาเข้าเกณฑ์ใหม่จะสร้างงานใหม่
  * มี Card ที่ยังไม่ปิด → เพิ่มรายการเข้าใบเดิม · ไม่มี → สร้างใบใหม่
+ * รายการใน Card ที่ยังไม่ตัดสินใจ → ปรับตัวเลขตามสต็อกล่าสุด · พ้นเกณฑ์แล้ว = เอาออก (ที่ตัดสินใจแล้วคงค่าเดิมไว้เป็นหลักฐาน)
+ * เรียกซ้ำระหว่างที่กำลังตรวจ → ตรวจใหม่อีกรอบหลังจบ (รอบแรกอาจอ่านสต็อกก่อนเปลี่ยน)
  */
 export function syncAlerts() {
-  if (!syncing) syncing = doSyncAlerts().finally(() => { syncing = null; });
-  return syncing;
+  if (!syncing) { syncing = doSyncAlerts().finally(() => { syncing = null; }); return syncing; }
+  if (!syncAgain) syncAgain = syncing.catch(() => {}).then(() => { syncAgain = null; return syncAlerts(); });
+  return syncAgain;
 }
 async function doSyncAlerts() {
   const meds = await api.listMedicines({ refresh: true });
   const alerts = currentAlerts(meds);
   const usable = new Set(meds.filter((m) => m.active).map((m) => m.id));
+  const byKey = new Map(alerts.map((a) => [a.key, a]));
+  // คำนวณจุดสั่งซื้อไม่ได้ (โหลดยอดใช้ไม่สำเร็จ) → ยังสรุปไม่ได้ว่า Low Stock พ้นเกณฑ์ ไม่แตะรายการนั้น
+  const noRop = new Set(meds.filter((m) => !m.reorder).map((m) => m.id));
+  const LIVE = ['name', 'unit', 'qty', 'total', 'rop', 'lotNo', 'expiry'];
   return db().runTransaction(async (tx) => {
     const meta = (await tx.get(metaRef())).data() || {};
     const keys = { ...(meta.keys || {}) };
@@ -111,10 +120,16 @@ async function doSyncAlerts() {
     let changed = false;
     for (const k of Object.keys(keys)) if (!live.has(k)) { delete keys[k]; changed = true; }
     const fresh = alerts.filter((a) => !keys[a.key]);
-    // ยาที่ถูกตั้ง Inactive/ลบ → เอาออกจาก Card ที่เปิดอยู่ (ยกเว้นที่เข้ารอบจัดซื้อแล้ว) · ไม่เหลือรายการ = ปิด Card
+    // ยาที่ถูกตั้ง Inactive/ลบ หรือพ้นเกณฑ์แล้ว → เอาออกจาก Card ที่เปิดอยู่ (ยกเว้นที่เข้ารอบจัดซื้อแล้ว) · ไม่เหลือรายการ = ปิด Card
     if (open) {
-      const kept = open.items.filter((i) => i.procId || usable.has(i.medId));
-      if (kept.length !== open.items.length) {
+      let updated = false;
+      const kept = open.items.filter((i) => i.procId || (usable.has(i.medId) && (i.decision || byKey.has(i.key) || (i.kind === 'low' && noRop.has(i.medId))))).map((i) => {
+        const a = byKey.get(i.key);
+        if (i.decision || !a || (i.kind === 'low' && noRop.has(i.medId)) || LIVE.every((f) => a[f] === i[f])) return i;
+        updated = true;
+        return { ...i, ...a };
+      });
+      if (updated || kept.length !== open.items.length) {
         const now = new Date();
         open = { ...open, items: kept };
         if (!kept.length && !fresh.length) {
@@ -174,7 +189,7 @@ async function assertOpen(taskId) {
   return s.data();
 }
 
-/* ---------------- Quarterly: บันทึกผลตรวจ ---------------- */
+/* ---------------- Stock Inspection: บันทึกผลตรวจ ---------------- */
 /**
  * ผลตรวจ Stock ของยา 1 รายการ — lots: [{ lotId, lotNo, expiry, sys, ok, actual }]
  * found: Lot ที่พบจริงแต่ไม่มีในระบบ [{ lotNo, expiry, qty }]
@@ -187,10 +202,10 @@ export async function saveStockCheck(taskId, medId, { lots, found = [] }, staff)
     const actual = l.ok ? l.sys : Number(l.actual);
     return { lotId: l.lotId, lotNo: l.lotNo || '', expiry: l.expiry || '', sys: l.sys, actual, diff: actual - l.sys };
   });
-  for (const r of rows) if (r.diff) await api.updateLot(medId, r.lotId, { qty: r.actual }, staff, 'Quarterly Inspection');
+  for (const r of rows) if (r.diff) await api.updateLot(medId, r.lotId, { qty: r.actual }, staff, 'Stock Inspection');
   const added = [];
   for (const f of found) {
-    const { lotId, lotNo } = await api.addLot(medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Quarterly Inspection');
+    const { lotId, lotNo } = await api.addLot(medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Stock Inspection');
     added.push({ lotId, lotNo, expiry: f.expiry, qty: Number(f.qty) });
   }
   const stock = { at: nowIso(), by: staff.name, lots: rows, found: added, discrepancy: rows.some((r) => r.diff) || added.length > 0 };
@@ -208,59 +223,113 @@ export async function saveExpiryCheck(taskId, medId, { lots }, staff) {
     const actual = l.ok ? l.sys : l.actual;
     return { lotId: l.lotId, lotNo: l.lotNo || '', sys: l.sys || '', actual: actual || '', changed: !l.ok && actual !== l.sys };
   });
-  for (const r of rows) if (r.changed) await api.updateLot(medId, r.lotId, { expiry: r.actual }, staff, 'Quarterly Inspection');
+  for (const r of rows) if (r.changed) await api.updateLot(medId, r.lotId, { expiry: r.actual }, staff, 'Stock Inspection');
   const expiry = { at: nowIso(), by: staff.name, lots: rows, discrepancy: rows.some((r) => r.changed) };
   return updateItems(taskId, (items) => items.map((i) => (i.medId === medId ? { ...i, expiry } : i)), staff);
 }
 
+/* แก้ไขผลตรวจที่บันทึกแล้ว: rows = เฉพาะ Lot ที่แก้ · ids = { [lotId เดิม]: lotId ใหม่ } (Lot ที่เคยนับได้ 0 แล้วถูกตัดออก → เพิ่มกลับ)
+ * ยอดระบบตอนแก้ถูกปรับตามผลเดิมไปแล้ว → sys = ยอดตอนแก้ − ส่วนต่างเดิม เพื่อให้ diff เทียบกับยอดก่อนตรวจเสมอ */
+function mergeStock(prev, rows, added, ids, meta) {
+  let found = (prev.found || []).map((f) => ({ ...f }));
+  const lots = (prev.lots || []).map((l) => ({ ...l }));
+  for (const r of rows) {
+    const lotId = ids[r.lotId] || r.lotId;
+    const f = found.find((x) => x.lotId === r.lotId), p = lots.find((x) => x.lotId === r.lotId);
+    if (f) { f.qty += r.diff; f.lotId = lotId; }
+    else if (p) { const sys = r.sys - (p.diff || 0); Object.assign(p, { lotId, sys, actual: r.actual, diff: r.actual - sys }); }
+    else lots.push(r);
+  }
+  found = found.filter((f) => f.qty > 0).concat(added);
+  return { ...meta, lots, found, discrepancy: lots.some((l) => l.diff) || found.length > 0 };
+}
+function mergeExpiry(prev, rows, meta) {
+  const lots = (prev.lots || []).map((l) => ({ ...l }));
+  for (const r of rows) {
+    const p = lots.find((x) => x.lotId === r.lotId);
+    if (p) Object.assign(p, { actual: r.actual, changed: r.actual !== p.sys });
+    else lots.push(r);
+  }
+  return { ...meta, lots, discrepancy: lots.some((l) => l.changed) };
+}
+
 /**
- * บันทึกผลตรวจหลายรายการพร้อมกัน (ตารางตรวจ) — entries: [{ medId, stock?, expiry?, skip? }]
+ * บันทึกผลตรวจหลายรายการพร้อมกัน (ตารางตรวจ) — entries: [{ medId, stock?, expiry?, skip?, edit? }]
  *   stock : { lots: [{ lotId, lotNo, expiry, sys, ok, actual }], found: [{ lotNo, expiry, qty }] }
  *   expiry: { lots: [{ lotId, lotNo, sys, ok, actual }] }
+ *   edit  : แก้ไขผลที่บันทึกแล้ว (Card ยังไม่ปิด) — lots ส่งเฉพาะ Lot ที่แก้ ที่เหลือคงผลเดิม
  * ปรับคลังยาทีละ Lot (จำนวน + วันหมดอายุใน transaction เดียว) แล้วเขียนผลลง Card ครั้งเดียว
- * คืน { done, saved, failed: [medId] }
+ * สต็อก/วันหมดอายุล่าสุดไม่ตรงกับ sys ที่ผู้ตรวจเห็น (มีการจ่าย/รับยาหลังนับ) → ไม่บันทึกยานั้น ต้องนับใหม่
+ * คืน { done, saved, failed: [medId], stale: [medId] } (stale เป็นส่วนหนึ่งของ failed)
  */
 export async function saveInspectionBatch(taskId, entries, staff) {
   const t = await assertOpen(taskId);
   const results = {};
-  const failed = [];
+  const failed = [], stale = [];
   for (const e of entries) {
     const it = t.items.find((i) => i.medId === e.medId);
     if (!it) continue;
     if (e.skip) { results[e.medId] = { skipped: true, skippedAt: nowIso(), skippedBy: staff.name }; continue; }
     try {
       const at = nowIso();
-      const sRows = e.stock && !it.stock ? e.stock.lots.map((l) => {
+      const sEdit = !!(e.edit && it.stock), eEdit = !!(e.edit && it.expiry);
+      const sRows = e.stock && (!it.stock || sEdit) ? e.stock.lots.map((l) => {
         const actual = l.ok ? l.sys : Number(l.actual);
         return { lotId: l.lotId, lotNo: l.lotNo || '', expiry: l.expiry || '', sys: l.sys, actual, diff: actual - l.sys };
       }) : null;
-      const eRows = e.expiry && !it.expiry ? e.expiry.lots.map((l) => {
+      const eRows = e.expiry && (!it.expiry || eEdit) ? e.expiry.lots.map((l) => {
         const actual = l.ok ? l.sys : l.actual;
         return { lotId: l.lotId, lotNo: l.lotNo || '', sys: l.sys || '', actual: actual || '', changed: !l.ok && actual !== l.sys };
       }) : null;
+      const cur = await api.getMedicine(e.medId);
+      if (!cur) throw fail('not-found', 'ไม่พบรายการยา');
+      const now = new Map(cur.lots.map((l) => [l.id, l]));
+      const changed = (sRows || []).some((r) => (now.get(r.lotId)?.qty ?? (sEdit ? 0 : null)) !== r.sys)
+        || (eRows || []).some((r) => !now.has(r.lotId) || (now.get(r.lotId).expiry || '') !== r.sys)
+        || cur.lots.some((l) => l.qty > 0 && [!sEdit && sRows, !eEdit && eRows].some((rows) => rows && !rows.some((r) => r.lotId === l.id))); // มี Lot ใหม่ที่ยังไม่ได้ตรวจ
+      if (changed) throw fail('stale', 'สต็อกเปลี่ยนหลังนับ');
       const ids = new Set([...(sRows || []).filter((r) => r.diff).map((r) => r.lotId), ...(eRows || []).filter((r) => r.changed).map((r) => r.lotId)]);
+      const newIds = {};
       for (const lotId of ids) {
         const s = sRows?.find((r) => r.lotId === lotId && r.diff);
+        if (!now.has(lotId)) { newIds[lotId] = (await api.addLot(e.medId, { lotNo: s.lotNo, expiry: s.expiry, qty: s.actual }, staff, 'Stock Inspection')).lotId; continue; }
         const x = eRows?.find((r) => r.lotId === lotId && r.changed);
-        await api.updateLot(e.medId, lotId, { ...(s ? { qty: s.actual } : {}), ...(x ? { expiry: x.actual } : {}) }, staff, 'Quarterly Inspection');
+        await api.updateLot(e.medId, lotId, { ...(s ? { qty: s.actual } : {}), ...(x ? { expiry: x.actual } : {}) }, staff, 'Stock Inspection', { ...(s ? { qty: s.sys } : {}), ...(x ? { expiry: x.sys } : {}) });
       }
       const added = [];
       if (sRows) {
         for (const f of e.stock.found || []) {
-          const { lotId, lotNo } = await api.addLot(e.medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Quarterly Inspection');
+          const { lotId, lotNo } = await api.addLot(e.medId, { lotNo: f.lotNo || '', expiry: f.expiry, qty: Number(f.qty) }, staff, 'Stock Inspection');
           added.push({ lotId, lotNo, expiry: f.expiry, qty: Number(f.qty) });
         }
+      }
+      if (sEdit || eEdit) {
+        const meta = { at, by: staff.name };
+        results[e.medId] = (i) => {
+          const out = {};
+          if (sRows) out.stock = i.stock ? mergeStock(i.stock, sRows, added, newIds, meta) : { ...meta, lots: sRows, found: added, discrepancy: sRows.some((r) => r.diff) || added.length > 0 };
+          if (eRows) out.expiry = i.expiry ? mergeExpiry(i.expiry, eRows, meta) : { ...meta, lots: eRows, discrepancy: eRows.some((r) => r.changed) };
+          // Lot ที่เพิ่มกลับได้ id ใหม่ → ผลตรวจ Expiry อ้าง id เดียวกัน · Lot ที่พบเพิ่ม → วันหมดอายุตามที่แก้
+          const x = out.expiry || i.expiry, st = out.stock || i.stock;
+          if (x && Object.keys(newIds).length) out.expiry = { ...x, lots: x.lots.map((l) => ({ ...l, lotId: newIds[l.lotId] || l.lotId })) };
+          if (st && eRows) out.stock = { ...st, found: (st.found || []).map((f) => ({ ...f, expiry: eRows.find((r) => r.lotId === f.lotId)?.actual || f.expiry })) };
+          return out;
+        };
+        continue;
       }
       results[e.medId] = {
         ...(sRows ? { stock: { at, by: staff.name, lots: sRows, found: added, discrepancy: sRows.some((r) => r.diff) || added.length > 0 } } : {}),
         ...(eRows ? { expiry: { at, by: staff.name, lots: eRows, discrepancy: eRows.some((r) => r.changed) } } : {}),
       };
-    } catch (err) { console.error('inspection', e.medId, err); failed.push(e.medId); }
+    } catch (err) { console.error('inspection', e.medId, err); failed.push(e.medId); if (err.code === 'stale') stale.push(e.medId); }
   }
   const saved = Object.keys(results).length;
-  if (!saved) return { done: false, saved, failed };
-  const r = await updateItems(taskId, (items) => items.map((i) => (results[i.medId] ? { ...i, ...results[i.medId] } : i)), staff);
-  return { ...r, saved, failed };
+  if (!saved) return { done: false, saved, failed, stale };
+  const r = await updateItems(taskId, (items) => items.map((i) => {
+    const r = results[i.medId];
+    return r ? { ...i, ...(typeof r === 'function' ? r(i) : r) } : i;
+  }), staff);
+  return { ...r, saved, failed, stale };
 }
 
 /** ยาที่ถูกลบออกจากคลังแล้ว → ข้ามรายการ (ไม่นับใน Completion Rate) */
@@ -699,7 +768,7 @@ export async function closeProcurement(taskId, reason, staff) {
 }
 
 /**
- * เอายา Inactive ออกจาก Quarterly Inspection ที่ยังเปิดอยู่ (เก็บไว้เฉพาะรายการที่บันทึกผลตรวจไปแล้ว)
+ * เอายา Inactive ออกจาก Stock Inspection ที่ยังเปิดอยู่ (เก็บไว้เฉพาะรายการที่บันทึกผลตรวจไปแล้ว)
  * เหลือแต่รายการที่ตรวจครบ → ปิด Card เป็น Completed
  */
 export async function pruneInactiveFromInspections() {
