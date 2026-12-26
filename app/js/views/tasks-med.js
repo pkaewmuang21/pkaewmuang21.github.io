@@ -1,4 +1,4 @@
-// Task Center — งานยา (Task 2): card + panel ของ Quarterly Inspection / Inventory Alert / Procurement
+// Task Center — งานยา (Task 2): card + panel ของ Stock Inspection / Inventory Alert / Procurement
 import { html, icon, $, toast, busy, confirmDialog, openLayer, skelLines } from '../core/ui.js';
 import { session } from '../core/session.js';
 import { href } from '../core/router.js';
@@ -12,10 +12,11 @@ import { openCloseWithRemark, remainingHtml } from './proc-close.js';
 export const MED_KINDS = ['quarterly', 'alert', 'procurement'];
 export const KIND_LABEL = { quarterly: 'Stock Inspection', alert: 'Inventory Alert', procurement: 'Procurement' };
 
-const thMonth = (period) => { const [y, m] = String(period).split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' }); };
+const thMonth = (period, month = 'long') => { const [y, m] = String(period).split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('th-TH', { month, year: 'numeric' }); };
 const quarterLabel = (period) => { const [y, q] = String(period).split('-Q'); return `Q${q}/${Number(y) + 543}`; };
 export function medTitle(t) {
-  if (t.kind === 'quarterly') return `Quarterly Inspection ${quarterLabel(t.period)}`;
+  // Card เดิมรายไตรมาส (period YYYY-Qn) ยังแสดงชื่อเดิม
+  if (t.kind === 'quarterly') return String(t.period).includes('-Q') ? `Quarterly Inspection ${quarterLabel(t.period)}` : `Monthly Inspection ${thMonth(t.period, 'short')}`;
   if (t.kind === 'procurement') return `รอบจัดซื้อยา ${thMonth(t.period)}`;
   const c = alertCounts(t);
   return [c.low && `Low Stock ${c.low}`, c.exp && `Near Expiry ${c.exp}`].filter(Boolean).join(' · ') || 'Inventory Alert';
@@ -68,6 +69,11 @@ export function medCardHtml(t, { selected, late }) {
 /* ================= panel ================= */
 let meds = null; // รายการยาล่าสุด (Lot ปัจจุบัน) สำหรับ panel/การตรวจ
 async function loadMeds(refresh = true) { meds = await api.listMedicines({ refresh }); return meds; }
+/** ใช้ข้อมูลคลังยาล่าสุดเสมอ (cache ใน api ถูกล้างเมื่อสต็อกเปลี่ยน) — วาดใหม่เฉพาะเมื่อข้อมูลเปลี่ยน */
+function freshMeds(body, draw) {
+  const old = meds;
+  loadMeds(false).then((m) => { if (m !== old && body.isConnected) draw(); }).catch(() => {});
+}
 const medById = (id) => meds?.find((m) => m.id === id);
 
 /** ctx: { close(), getTask(id), rerender() } */
@@ -98,7 +104,7 @@ export function renderMedPanel(box, t, ctx) {
   else procurementBody(body, t, ctx);
 }
 
-/* ---------------- Quarterly ---------------- */
+/* ---------------- Stock Inspection ---------------- */
 const stateOf = (i) => (i.skipped ? 'skip' : i.stock && i.expiry ? 'done' : i.stock || i.expiry ? 'part' : 'todo');
 function quarterlyBody(body, t, ctx) {
   const closed = t.status !== 'pending';
@@ -122,6 +128,8 @@ function quarterlyBody(body, t, ctx) {
 }
 
 /* ตารางตรวจ: ยาทุกรายการ × Lot ในตารางเดียว — Stock (ระบบ / ตรง / จริง) + Expiry (ระบบ / ตรง / จริง)
+ * ร่างจำค่าในระบบตอนที่ติ๊ก/กรอก (sys) — ค่าล่าสุดเปลี่ยนไปแล้ว = ล้างช่องนั้นให้นับใหม่ (reconcile)
+ * แก้ไขผลที่บันทึกแล้วได้จนกว่า Card จะปิด (draft.edit) — กรอกเฉพาะ Lot ที่จะแก้ ผลเดิมอยู่จนกว่าจะบันทึก
  * กรอกค้างไว้ได้ (เก็บร่างในเครื่อง) · กด “บันทึก” ครั้งเดียว = บันทึกทุกยาที่กรอกครบ */
 const draftKey = (id) => `pgfa-insp:${id}`;
 function openInspectTable(taskId, ctx, { focus = '' } = {}) {
@@ -130,30 +138,74 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
   const keep = () => { try { localStorage.setItem(draftKey(taskId), JSON.stringify(draft)); } catch { /* เต็ม */ } };
   const D = (medId) => (draft[medId] ||= { s: {}, e: {}, found: [], none: false });
   const view = { q: '', filter: focus ? 'all' : 'todo', type: '' };
-  let saving = false;
+  let saving = false, body0 = null;
   const task = () => ctx.getTask(taskId);
 
   /* ---- สถานะของยา 1 รายการ ---- */
   const lotsOf = (m) => (m ? m.lots.filter((l) => l.qty > 0) : []);
+  const touched = (row) => !!row && (!!row.ok || (row.v ?? '') !== '');
+  const editing = (it, d) => !!d?.edit && !it.skipped && !!(it.stock || it.expiry);
+  /** Lot ที่กรอกได้ · ตอนแก้ไขรวม Lot ที่เคยนับได้ 0 (อาจถูกตัดออกจากคลังแล้ว) */
+  function lotsFor(it, m, d) {
+    if (!m || !editing(it, d)) return lotsOf(m);
+    const prev = [...(it.stock?.lots || []), ...(it.stock?.found || [])];
+    const ids = new Set(prev.map((l) => l.lotId));
+    const cur = m.lots.filter((l) => l.qty > 0 || ids.has(l.id));
+    const gone = prev.filter((p) => !m.lots.some((l) => l.id === p.lotId))
+      .map((p) => ({ id: p.lotId, lotNo: p.lotNo, expiry: it.expiry?.lots.find((x) => x.lotId === p.lotId)?.actual || p.expiry, qty: 0 }));
+    return [...cur, ...gone];
+  }
+  const sysOf = (l, sec) => (sec === 's' ? l.qty : l.expiry || '');
+  /** บันทึกร่าง 1 ช่อง พร้อมค่าในระบบที่ผู้ตรวจเห็นตอนนั้น */
+  function setDraft(medId, sec, lotId, patch) {
+    const row = Object.assign((D(medId)[sec][lotId] ||= {}), patch);
+    const it = task()?.items.find((i) => i.medId === medId);
+    const l = it && lotsFor(it, medById(medId), D(medId)).find((x) => x.id === lotId);
+    if (l) row.sys = sysOf(l, sec);
+    delete row.was;
+    body0?.querySelector(`[data-was="${sec}|${medId}|${lotId}"]`)?.remove();
+  }
+  /** เทียบร่างกับคลังยาล่าสุด: ค่าในระบบเปลี่ยนหลังกรอก → ล้างช่อง เก็บ was = ค่าเดิมไว้แจ้ง (null = ร่างรุ่นเก่า ไม่รู้ค่าเดิม) · คืน medId ที่ต้องนับใหม่ */
+  function reconcile() {
+    const out = new Set();
+    for (const it of task()?.items || []) {
+      const d = draft[it.medId], m = medById(it.medId);
+      if (!d || !m) continue;
+      for (const sec of ['s', 'e']) {
+        if ((sec === 's' ? it.stock : it.expiry) && !editing(it, d)) continue;
+        for (const l of lotsFor(it, m, d)) {
+          const row = d[sec][l.id];
+          if (!touched(row) || row.sys === sysOf(l, sec)) continue;
+          d[sec][l.id] = { was: row.sys ?? null };
+          out.add(it.medId);
+        }
+      }
+    }
+    if (out.size) keep();
+    return out;
+  }
+  const wasNote = (row, sec, medId, l) => (row.was === undefined ? '' : html`<div class="small c-warn" data-was="${sec}|${medId}|${l.id}">${row.was === null ? 'ร่างเดิม กรุณาตรวจอีกครั้ง'
+    : sec === 's' ? `สต็อกเปลี่ยน ${num(row.was)} → ${num(l.qty)} กรุณานับใหม่` : `วันหมดอายุเปลี่ยนจาก ${row.was ? dateShort(row.was) : '-'} กรุณาตรวจใหม่`}</div>`);
   const foundOk = (d) => d.found.every((f) => f.expiry && Number(f.qty) > 0);
   function readiness(it) {
     const m = medById(it.medId), d = D(it.medId), lots = lotsOf(m);
     if (it.skipped) return { stock: false, exp: false, state: 'skip' };
     if (!m) return { stock: false, exp: false, state: it.stock && it.expiry ? 'done' : 'gone' };
-    const stockReady = !it.stock && foundOk(d) && (lots.length ? lots.every((l) => d.s[l.id]?.ok || (d.s[l.id]?.v ?? '') !== '') : d.none || d.found.length > 0);
-    const expReady = !it.expiry && (lots.length ? lots.every((l) => d.e[l.id]?.ok || d.e[l.id]?.v) : stockReady || !!it.stock);
-    const touched = Object.keys(d.s).length || Object.keys(d.e).length || d.found.length || d.none;
-    const state = it.stock && it.expiry ? 'done' : stockReady || expReady ? 'ready' : touched || it.stock || it.expiry ? 'part' : 'todo';
+    const ed = editing(it, d), all = lotsFor(it, m, d);
+    const stockReady = it.stock ? ed && foundOk(d) && (d.found.length > 0 || all.some((l) => touched(d.s[l.id]))) : foundOk(d) && (lots.length ? lots.every((l) => d.s[l.id]?.ok || (d.s[l.id]?.v ?? '') !== '') : d.none || d.found.length > 0);
+    const expReady = it.expiry ? ed && all.some((l) => l.qty > 0 && touched(d.e[l.id])) : (lots.length ? lots.every((l) => d.e[l.id]?.ok || d.e[l.id]?.v) : stockReady || !!it.stock);
+    const some = Object.keys(d.s).length || Object.keys(d.e).length || d.found.length || d.none;
+    const state = it.stock && it.expiry && !ed ? 'done' : stockReady || expReady ? 'ready' : [d.s, d.e].some((x) => Object.values(x).some((r) => r.was !== undefined)) ? 'stale' : ed ? 'edit' : some || it.stock || it.expiry ? 'part' : 'todo';
     return { stock: stockReady, exp: expReady, state };
   }
-  const STATE = { done: ['ok', 'ตรวจครบแล้ว'], ready: ['info', 'พร้อมบันทึก'], part: ['warn', 'ยังกรอกไม่ครบ'], todo: ['', 'ยังไม่ตรวจ'], skip: ['', 'ข้าม'], gone: ['danger', 'ยาถูกลบจากคลัง'] };
+  const STATE = { done: ['ok', 'ตรวจครบแล้ว'], ready: ['info', 'พร้อมบันทึก'], part: ['warn', 'ยังกรอกไม่ครบ'], stale: ['warn', 'ข้อมูลเปลี่ยน · ตรวจใหม่'], edit: ['warn', 'กำลังแก้ไข'], todo: ['', 'ยังไม่ตรวจ'], skip: ['', 'ข้าม'], gone: ['danger', 'ยาถูกลบจากคลัง'] };
 
   /* ---- วาดแถวของยา 1 รายการ (tbody ต่อยา: ชื่อยา/สถานะ rowspan ทุก Lot) ---- */
   function group(it, closed) {
-    const m = medById(it.medId), d = D(it.medId), lots = lotsOf(m);
+    const m = medById(it.medId), d = D(it.medId), ed = !closed && !!m && editing(it, d), lots = ed ? lotsFor(it, m, d) : lotsOf(m);
     const r = readiness(it);
     const unit = it.unit || m?.unit || '';
-    const sDone = it.stock, eDone = it.expiry;
+    const sDone = ed ? null : it.stock, eDone = ed ? null : it.expiry;
     const lock = closed || !m;
     // Lot ที่แสดง = Lot ที่มีผลตรวจแล้ว + Lot ที่ยังมีของในคลัง
     const saved = new Map();
@@ -169,16 +221,17 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
         : !cur ? html`<td class="r gs muted">-</td><td></td><td></td>`
           : html`<td class="r gs"><b>${num(cur.qty)}</b></td>
             <td class="c"><input type="checkbox" class="okx" data-s-ok="${it.medId}|${l.id}" ${ds.ok ? 'checked' : ''} ${lock ? 'disabled' : ''} aria-label="Stock ${lotLabel(l)} ตรง"></td>
-            <td><span class="unit-input mini"><input type="text" inputmode="numeric" data-s-v="${it.medId}|${l.id}" value="${ds.ok ? '' : ds.v ?? ''}" placeholder="ถ้าไม่ตรง" ${ds.ok || lock ? 'disabled' : ''}><span>${unit}</span></span></td>`;
+            <td><span class="unit-input mini"><input type="text" inputmode="numeric" data-s-v="${it.medId}|${l.id}" value="${ds.ok ? '' : ds.v ?? ''}" placeholder="ถ้าไม่ตรง" ${ds.ok || lock ? 'disabled' : ''}><span>${unit}</span></span>${wasNote(ds, 's', it.medId, cur)}</td>`;
       const expCells = eDone
         ? html`<td class="ge">${er?.sys ? dateShort(er.sys) : '-'}</td><td class="c">${er && !er.changed ? html`<span class="c-ok">${icon('check', 'sm')}</span>` : ''}</td><td class="${er?.changed ? 'c-warn' : ''}">${er ? html`<b>${er.actual ? dateShort(er.actual) : '-'}</b>${er.changed ? ' (แก้แล้ว)' : ''}` : '-'}</td>`
-        : !cur ? html`<td class="ge muted">-</td><td></td><td></td>`
+        : !(cur?.qty > 0) ? html`<td class="ge muted">-</td><td></td><td></td>`
           : html`<td class="ge" style="${isExpiredLot(cur) ? 'color:var(--expired);font-weight:500' : ''}">${cur.expiry ? dateShort(cur.expiry) : '-'}</td>
             <td class="c"><input type="checkbox" class="okx" data-e-ok="${it.medId}|${l.id}" ${de.ok ? 'checked' : ''} ${lock ? 'disabled' : ''} aria-label="Expiry ${lotLabel(l)} ตรง"></td>
-            <td><input class="input num mini" type="date" data-e-v="${it.medId}|${l.id}" value="${de.ok ? '' : de.v || ''}" ${de.ok || lock ? 'disabled' : ''} aria-label="วันหมดอายุจริง ${lotLabel(l)}"></td>`;
+            <td><input class="input num mini" type="date" data-e-v="${it.medId}|${l.id}" value="${de.ok ? '' : de.v || ''}" ${de.ok || lock ? 'disabled' : ''} aria-label="วันหมดอายุจริง ${lotLabel(l)}">${wasNote(de, 'e', it.medId, cur)}</td>`;
       rows.push({ cls: '', cells: html`<td>${lotLabel(l)}</td>${stockCells}${expCells}` });
     }
-    if (!list.length && !sDone) {
+    if (!list.length && ed) rows.push({ cls: '', cells: html`<td colspan="7" class="muted">ระบบไม่มียาคงเหลือ — ถ้าพบยาจริงกด “พบ Lot เพิ่ม”</td>` });
+    else if (!list.length && !sDone) {
       rows.push({ cls: '', cells: html`<td colspan="7" class="muted"><label class="okc"><input type="checkbox" class="okx" data-none="${it.medId}" ${d.none ? 'checked' : ''} ${lock ? 'disabled' : ''}>ระบบไม่มียาคงเหลือ — ตรวจแล้วไม่มียาจริง</label></td>` });
     }
     if (!sDone && !lock) {
@@ -195,6 +248,8 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
     const [cls, label] = STATE[r.state];
     const nameCell = html`<td rowspan="${n}" class="mname"><div class="nm">${it.name}</div><div class="small muted">${it.medType || ''}</div>
       ${!lock && !(sDone && eDone) ? html`<div class="macts"><button type="button" class="btn ghost sm" data-allok="${it.medId}" title="ติ๊ก “ตรง” ทุกช่องที่ยังไม่ได้ตรวจของยานี้">${icon('check', 'sm')}ตรงทั้งหมด</button>${sDone ? '' : html`<button type="button" class="btn ghost sm" data-addf="${it.medId}">${icon('plus', 'sm')}พบ Lot เพิ่ม</button>`}</div>` : ''}
+      ${ed ? html`<div class="small muted">กรอกเฉพาะ Lot ที่จะแก้</div><button type="button" class="btn ghost sm" data-unedit="${it.medId}">${icon('x', 'sm')}ยกเลิกแก้ไข</button>`
+        : !lock && !it.skipped && (sDone || eDone) ? html`<button type="button" class="btn ghost sm" data-edit="${it.medId}" title="แก้ไขผลที่บันทึกแล้ว (ได้จนกว่า Card จะปิด)">${icon('edit', 'sm')}แก้ไข</button>` : ''}
       ${!m && !it.skipped && !closed && !(sDone && eDone) ? html`<button type="button" class="btn ghost sm" data-skip="${it.medId}">ข้ามรายการ (ยาถูกลบ)</button>` : ''}</td>`;
     const stCell = html`<td rowspan="${n}" class="mst"><span class="pill ${cls}" data-st="${it.medId}">${label}</span></td>`;
     return html`<tbody class="mg ${r.state}" data-mg="${it.medId}">${rows.map((row, k) => html`<tr class="${row.cls}">${k === 0 ? nameCell : ''}${row.cells}${k === 0 ? stCell : ''}</tr>`)}</tbody>`;
@@ -217,6 +272,8 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
       try { await loadMeds(); } catch { b.innerHTML = String(html`<p class="hint err">${icon('alertCircle')}โหลดคลังยาไม่สำเร็จ</p>`); return; }
       const t0 = task();
       if (!t0) return close();
+      body0 = b;
+      reconcile();
       $('[data-h]', box).textContent = `ตารางตรวจ · ${medTitle(t0)}`;
       const types = [...new Set((t0.items || []).map((i) => i.medType).filter(Boolean))].sort();
       $('[data-type]', box).innerHTML = String(html`<option value="">ทุกประเภท</option>${types.map((x) => html`<option>${x}</option>`)}`);
@@ -229,7 +286,7 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
         const s = readiness(it).state;
         if (view.filter === 'todo') return s !== 'done' && s !== 'skip';
         if (view.filter === 'ready') return s === 'ready';
-        if (view.filter === 'done') return s === 'done' || s === 'skip';
+        if (view.filter === 'done') return s === 'done' || s === 'skip' || editing(it, D(it.medId));
         return true;
       });
       const foot = () => {
@@ -289,23 +346,31 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
         const x = e.target;
         if (x.dataset.sOk || x.dataset.eOk) {
           const sec = x.dataset.sOk ? 's' : 'e'; const [medId, lotId] = split(x.dataset.sOk || x.dataset.eOk);
-          const row = (D(medId)[sec][lotId] ||= {}); row.ok = x.checked;
+          setDraft(medId, sec, lotId, { ok: x.checked, ...(x.checked ? { v: '' } : {}) });
           const inp = b.querySelector(`[data-${sec}-v="${medId}|${lotId}"]`); if (inp) { inp.disabled = x.checked; if (x.checked) inp.value = ''; }
           keep(); status(medId); tint(x.closest('tr'), sec);
         } else if (x.dataset.none) { D(x.dataset.none).none = x.checked; keep(); status(x.dataset.none); }
-        else if (x.dataset.eV) { const [medId, lotId] = split(x.dataset.eV); (D(medId).e[lotId] ||= {}).v = x.value; keep(); status(medId); tint(x.closest('tr'), 'e'); }
+        else if (x.dataset.eV) { const [medId, lotId] = split(x.dataset.eV); setDraft(medId, 'e', lotId, { v: x.value }); keep(); status(medId); tint(x.closest('tr'), 'e'); }
         else if (x.dataset.f) { const [medId, k, key] = split(x.dataset.f); D(medId).found[k][key] = x.value; keep(); status(medId); }
       });
       b.addEventListener('input', (e) => {
         const x = e.target;
-        if (x.dataset.sV) { x.value = x.value.replace(/\D/g, ''); const [medId, lotId] = split(x.dataset.sV); (D(medId).s[lotId] ||= {}).v = x.value; keep(); status(medId); tint(x.closest('tr'), 's'); }
+        if (x.dataset.sV) { x.value = x.value.replace(/\D/g, ''); const [medId, lotId] = split(x.dataset.sV); setDraft(medId, 's', lotId, { v: x.value }); keep(); status(medId); tint(x.closest('tr'), 's'); }
         else if (x.dataset.f) { const [medId, k, key] = split(x.dataset.f); if (key === 'qty') x.value = x.value.replace(/\D/g, ''); D(medId).found[k][key] = x.value; keep(); status(medId); }
       });
       b.addEventListener('click', async (e) => {
-        const a = e.target.closest('[data-allok],[data-addf],[data-fx],[data-skip]'); if (!a) return;
+        const a = e.target.closest('[data-allok],[data-addf],[data-fx],[data-skip],[data-edit],[data-unedit]'); if (!a || saving) return;
+        if (a.dataset.edit) { D(a.dataset.edit).edit = true; keep(); redrawGroup(a.dataset.edit); return; }
+        if (a.dataset.unedit) {
+          const medId = a.dataset.unedit, d = D(medId), it = task()?.items.find((i) => i.medId === medId);
+          d.edit = false;
+          if (it?.stock) Object.assign(d, { s: {}, found: [], none: false });
+          if (it?.expiry) d.e = {};
+          keep(); redrawGroup(medId); return;
+        }
         if (a.dataset.allok) {
           const medId = a.dataset.allok, d = D(medId);
-          lotsOf(medById(medId)).forEach((l) => { (d.s[l.id] ||= {}).ok = true; (d.e[l.id] ||= {}).ok = true; });
+          lotsOf(medById(medId)).forEach((l) => { setDraft(medId, 's', l.id, { ok: true, v: '' }); setDraft(medId, 'e', l.id, { ok: true, v: '' }); });
           if (!lotsOf(medById(medId)).length) d.none = true;
           keep(); redrawGroup(medId);
         } else if (a.dataset.addf) { D(a.dataset.addf).found.push({ lotNo: '', expiry: '', qty: '' }); keep(); redrawGroup(a.dataset.addf); }
@@ -322,30 +387,56 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
       const saveBtn = $('[data-save]', box);
       saveBtn.onclick = async () => {
         if (saving) return;
+        saving = true;
+        busy(saveBtn, true, 'กำลังตรวจสต็อกล่าสุด...');
+        const end = () => { saving = false; busy(saveBtn, false); };
+        // มีการจ่าย/รับยาหลังจากที่นับ → ยานั้นไม่บันทึก ให้นับใหม่ (ยาอื่นบันทึกต่อ)
+        let stale;
+        try { await loadMeds(); stale = reconcile(); }
+        catch (err) { console.error(err); end(); toast('บันทึกไม่สำเร็จ', 'โหลดสต็อกล่าสุดไม่ได้ — ร่างยังอยู่ ลองอีกครั้ง', 'err', 6000); return; }
+        const showStale = () => {
+          view.filter = 'todo'; view.q = ''; view.type = '';
+          $('[data-q]', box).value = ''; $('[data-type]', box).value = '';
+          const names = [...stale].map((id) => medById(id)?.name).filter(Boolean);
+          toast(`ข้อมูลเปลี่ยนหลังตรวจ ${stale.size} รายการ — ยังไม่บันทึก`, `กรุณาตรวจใหม่: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` (+${names.length - 3})` : ''}`, 'err', 9000);
+        };
         const t = task();
+        if (!t || t.status !== 'pending') { end(); draw(); return; }
         const entries = [];
         for (const it of t.items || []) {
           const r = readiness(it); if (!r.stock && !r.exp) continue;
-          const m = medById(it.medId), d = D(it.medId), lots = lotsOf(m);
+          const m = medById(it.medId), d = D(it.medId), ed = editing(it, d);
+          // ผลที่บันทึกแล้ว → ส่งเฉพาะ Lot ที่แก้
+          const pick = (saved, sec) => (saved ? lotsFor(it, m, d).filter((l) => touched(d[sec][l.id]) && (sec === 's' || l.qty > 0)) : lotsOf(m));
           entries.push({
-            medId: it.medId,
-            ...(r.stock ? { stock: { lots: lots.map((l) => ({ lotId: l.id, lotNo: l.lotNo, expiry: l.expiry, sys: l.qty, ok: !!d.s[l.id]?.ok, actual: d.s[l.id]?.v })), found: d.found } } : {}),
-            ...(r.exp ? { expiry: { lots: lots.map((l) => ({ lotId: l.id, lotNo: l.lotNo, sys: l.expiry, ok: !!d.e[l.id]?.ok, actual: d.e[l.id]?.v })) } } : {}),
+            medId: it.medId, edit: ed,
+            ...(r.stock ? { stock: { lots: pick(it.stock, 's').map((l) => ({ lotId: l.id, lotNo: l.lotNo, expiry: l.expiry, sys: l.qty, ok: !!d.s[l.id]?.ok, actual: d.s[l.id]?.v })), found: d.found } } : {}),
+            ...(r.exp ? { expiry: { lots: pick(it.expiry, 'e').map((l) => ({ lotId: l.id, lotNo: l.lotNo, sys: l.expiry, ok: !!d.e[l.id]?.ok, actual: d.e[l.id]?.v })) } } : {}),
           });
         }
-        if (!entries.length) return;
-        saving = true;
-        busy(saveBtn, true, `กำลังบันทึก ${entries.length} รายการ...`);
+        if (!entries.length) { end(); if (stale.size) showStale(); draw(); return; }
+        busy(saveBtn, false); busy(saveBtn, true, `กำลังบันทึก ${entries.length} รายการ...`);
         try {
           const r = await mt.saveInspectionBatch(taskId, entries, session.staff);
-          entries.forEach((en) => { if (!r.failed.includes(en.medId)) delete draft[en.medId]; });
+          // ล้างร่างเฉพาะส่วนที่บันทึกแล้ว (อีกส่วนที่ยังกรอกไม่ครบ/ต้องนับใหม่ยังอยู่)
+          entries.forEach((en) => {
+            if (r.failed.includes(en.medId)) return;
+            const d = D(en.medId);
+            if (en.stock) Object.assign(d, { s: {}, found: [], none: false });
+            if (en.expiry) d.e = {};
+            // ยังมีช่องที่ต้องตรวจใหม่ (ข้อมูลเปลี่ยน) → อยู่ในโหมดแก้ไขต่อ
+            d.edit = !!en.edit && [d.s, d.e].some((x) => Object.values(x).some((r2) => r2.was !== undefined));
+          });
           keep();
           await loadMeds();
-          toast(`บันทึกผลตรวจ ${r.saved} รายการ`, r.done ? 'ตรวจครบทุกรายการ — ปิด Card เป็น Completed แล้ว' : r.failed.length ? `ไม่สำเร็จ ${r.failed.length} รายการ ลองบันทึกอีกครั้ง` : 'ปรับคลังยาตามผลตรวจแล้ว', r.failed.length ? 'err' : 'ok', 5000);
+          reconcile().forEach((id) => stale.add(id));
+          r.stale.forEach((id) => stale.add(id));
+          const failN = r.failed.filter((id) => !stale.has(id)).length;
+          if (r.saved || failN) toast(`บันทึกผลตรวจ ${r.saved} รายการ`, r.done ? 'ตรวจครบทุกรายการ — ปิด Card เป็น Completed แล้ว' : failN ? `ไม่สำเร็จ ${failN} รายการ ลองบันทึกอีกครั้ง` : 'ปรับคลังยาตามผลตรวจแล้ว', failN ? 'err' : 'ok', 5000);
+          if (stale.size) showStale();
           mt.refreshMedTasks({ force: true });
         } catch (err) { console.error(err); toast('บันทึกไม่สำเร็จ', errMsg(err), 'err', 6000); }
-        saving = false;
-        busy(saveBtn, false);
+        end();
         setTimeout(() => { if (box.isConnected) draw(); }, 400); // รอ snapshot ของ Card
       };
       draw();
@@ -359,8 +450,8 @@ function openInspectTable(taskId, ctx, { focus = '' } = {}) {
 const expRop = (i) => i.rop ?? medById(i.medId)?.reorder?.rop ?? null;
 /** รายละเอียด Near Expiry ของยา 1 ตัว (lots = รายการทุก Lot ของยานั้น): 1 Lot 1 บรรทัด · คงเหลือรวม · หักทุก Lot แล้วเทียบจุดสั่งซื้อ */
 function expLine(lots) {
-  const i = lots[0], total = medById(i.medId)?.qty, rop = expRop(i);
-  const lotLines = lots.map((l) => html`<span style="color:var(--warn);font-weight:600">${lotLabel(l)} · หมดอายุ ${dateShort(l.expiry)} · จำนวน ${num(l.qty)} ${l.unit}</span>`);
+  const i = lots[0], total = i.total ?? medById(i.medId)?.qty, rop = expRop(i);
+  const lotLines = lots.map((l) => html`<span style="color:var(--warn);font-weight:600">${lotLabel(l)} · หมดอายุ ${dateShort(l.expiry)} · จำนวน ${num(l.qty)} ${l.unit}${l.decision ? ' (ตอนตัดสินใจ)' : ''}</span>`);
   const parts = [];
   if (total != null) parts.push(`คงเหลือ ${num(total)} ${i.unit}`);
   if (rop != null) parts.push(`จุดสั่งซื้อ ${num(rop)}`);
@@ -394,7 +485,7 @@ function alertBody(body, t, ctx) {
       <div class="al-row">
         <div style="min-width:0">
           <div style="font-weight:500">${i.name}</div>
-          <div class="small muted num">${kind === 'low' ? `คงเหลือ ${num(i.qty)} ${i.unit} (ตอนแจ้งเตือน)${i.rop != null ? ` · จุดสั่งซื้อ ${num(i.rop)}` : ''}` : expLine(i.lots)}</div>
+          <div class="small muted num">${kind === 'low' ? `คงเหลือ ${num(i.qty)} ${i.unit}${i.decision ? ' (ตอนตัดสินใจ)' : ''}${i.rop != null ? ` · จุดสั่งซื้อ ${num(i.rop)}` : ''}` : expLine(i.lots)}</div>
           ${i.decision ? html`<div class="small muted">${i.by} · ${dateShort(i.at)} ${time(i.at)}${i.procId ? ' · อยู่ในรอบจัดซื้อแล้ว' : ''}</div>` : ''}
         </div>
         ${closed || i.procId
@@ -407,13 +498,14 @@ function alertBody(body, t, ctx) {
   const draw = () => { body.innerHTML = String(html`
     <div class="pb al-list">
       ${closed ? '' : html`<span class="hint">ตรวจ Stock / Lot จริงแล้วเลือก Decision ทีละรายการ — ระบบบันทึกทันที · ครบทุกรายการ Card ปิดเป็น Completed อัตโนมัติ</span>`}
+      ${items.length ? '' : html`<p class="small muted" style="margin:0">ทุกรายการพ้นเกณฑ์แจ้งเตือนแล้ว (สต็อกเปลี่ยน หรือยาถูกปิดใช้งาน) — ระบบปิด Card ให้อัตโนมัติ</p>`}
       ${sec('low', 'Low Stock', 'bars')}
       ${sec('exp', 'Near Expiry', 'calendar')}
     </div>
     ${closed ? html`<div class="pf" style="justify-content:flex-start;color:var(--ink-3);font-size:12.5px;align-items:center">${icon('lock', 'sm')}ปิดงาน ${dateShort(t.closedAt)} ${time(t.closedAt)} · ${t.closedBy || '-'}</div>` : ''}`); };
   draw();
-  // คงเหลือรวม / จุดสั่งซื้อ อ่านจากคลังยา — หน้านี้อาจเปิดก่อนโหลดคลังยา
-  if (!meds) loadMeds(false).then(() => { if (body.isConnected) draw(); }).catch(() => {});
+  // Card เก่าไม่มีคงเหลือรวม / จุดสั่งซื้อ → อ่านจากคลังยา
+  freshMeds(body, draw);
   let saving = false;
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-dec]'); if (!b || saving) return;
@@ -477,8 +569,8 @@ function procurementBody(body, t, ctx) {
   };
   body.addEventListener('click', (e) => { if (e.target.closest('[data-closeremark]')) openCloseWithRemark(t, medById, () => ctx.close()); });
   draw();
-  // ค่าแนะนำ / หน่วยสั่ง ต้องใช้ข้อมูลยา → โหลดแล้ววาดใหม่ครั้งเดียว
-  if (!meds) loadMeds(false).then(() => { if (body.isConnected) draw(); }).catch(() => {});
+  // ค่าแนะนำ / หน่วยสั่ง ต้องใช้ข้อมูลยา
+  freshMeds(body, draw);
 }
 
 export const medSortDate = (t) => toDate(t.createdAt) || new Date(0);

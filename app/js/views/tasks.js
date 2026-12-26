@@ -7,6 +7,7 @@ import { session } from '../core/session.js';
 import { href, setParams } from '../core/router.js';
 import { dateShort, dateChip, time, toDate, ymd, num } from '../core/format.js';
 import { onTasks, retryTasks } from '../core/task-store.js';
+import { refreshMedTasks } from '../data/med-tasks.js';
 import { FOLLOWUP_WORKING_DAYS } from '../config.js';
 import * as api from '../data/api.js';
 import { medCardHtml, renderMedPanel, MED_KINDS, KIND_LABEL } from './tasks-med.js';
@@ -76,6 +77,13 @@ function mount(el, params, mode) {
     api.getEmployees({ onPartial: setEmp }).then(setEmp).catch((e) => console.error('employees', e));
     const off = onTasks((s) => { st.items = s.items; st.err = s.err; st.medErr = s.medErr; st.coErr = s.coErr; render(); });
     cleanup.push(off);
+    // เปิดหน้า → ตรวจสต็อกล่าสุด (อาจเปลี่ยนจากเครื่องอื่น/ระบบเดิม) · Card เปลี่ยนจะเข้ามาทาง onTasks
+    if (mode !== 'coord') {
+      refreshMedTasks().then(() => {
+        const k = (st.items || []).find((x) => x.id === st.sel)?.kind;
+        if (root?.isConnected && st.mode !== 'coord' && MED_KINDS.includes(k)) renderPanel(); // ค่าแนะนำในรอบจัดซื้อ
+      });
+    }
 }
 
 function sync() { setParams({ tab: st.tab === 'history' ? 'history' : '', type: st.kind, id: st.sel || '' }); }

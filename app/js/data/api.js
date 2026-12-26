@@ -217,7 +217,7 @@ export const invalidateMedicines = () => { medicinesMem = null; };
 function shapeMed(m) {
   return {
     ...m,
-    active: m.active !== false, // inactive = ไม่แสดง/ไม่ใช้ที่ไหน (บันทึกการรักษา, Alert, ตรวจไตรมาส, จัดซื้อ) จนกว่าจะเปิดใช้ที่หน้าคลังยา
+    active: m.active !== false, // inactive = ไม่แสดง/ไม่ใช้ที่ไหน (บันทึกการรักษา, Alert, ตรวจคลังยารายเดือน, จัดซื้อ) จนกว่าจะเปิดใช้ที่หน้าคลังยา
     qty: Number(m.qty) || 0,
     usage: Array.isArray(m.usage) ? m.usage : m.usage ? [m.usage] : [],
     purchase: shapePurchase(m.purchase),
@@ -346,13 +346,15 @@ export async function addMedicineTx(id, { type, subType, qty, date, lotNo = '', 
 
 /**
  * แก้ไข Lot (Lot No / วันหมดอายุ / จำนวน) — จำนวนที่เปลี่ยนบันทึกเป็นประวัติ type 'adjust'
- * reason: ข้อความในประวัติ เช่น 'ปรับยอด' หรือ 'Quarterly Inspection'
+ * reason: ข้อความในประวัติ เช่น 'ปรับยอด' หรือ 'Stock Inspection'
+ * expect: { qty?, expiry? } ค่าที่ผู้ใช้เห็นตอนแก้ — ไม่ตรงกับค่าล่าสุด = ไม่บันทึก (code 'stale')
  */
-export async function updateLot(id, lotId, { lotNo, expiry, qty }, staff, reason = 'ปรับยอด') {
+export async function updateLot(id, lotId, { lotNo, expiry, qty }, staff, reason = 'ปรับยอด', expect = null) {
   let change = null;
   const r = await mutateMed(id, (lots) => {
     const lot = lots.find((l) => l.id === lotId);
     if (!lot) throw Object.assign(new Error('ไม่พบ Lot'), { code: 'no-lot' });
+    if (expect && ((expect.qty !== undefined && lot.qty !== expect.qty) || (expect.expiry !== undefined && (lot.expiry || '') !== expect.expiry))) throw Object.assign(new Error('สต็อกเปลี่ยนระหว่างบันทึก'), { code: 'stale' });
     const old = { ...lot };
     if (lotNo !== undefined) lot.lotNo = lotNo;
     if (expiry !== undefined) lot.expiry = expiry;

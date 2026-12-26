@@ -218,5 +218,6 @@ async function confirm() {
     if (e.code === 'card-not-updated') toast('สต็อกเพิ่มแล้ว แต่บันทึกลง Card ไม่สำเร็จ', 'อย่ารับซ้ำ — ตรวจที่คลังยาแล้วแจ้งผู้ดูแลระบบ', 'err', 15000);
     else toast('รับยาเข้าไม่สำเร็จ', e.code === 'invalid' || e.code === 'not-sent' ? e.message : api.errorText(e), 'err', 8000);
   }
+  mt.refreshMedTasks({ force: true }); // สต็อกเปลี่ยน → ปรับ Inventory Alert
   await load();
 }

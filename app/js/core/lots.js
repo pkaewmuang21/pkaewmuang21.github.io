@@ -50,7 +50,7 @@ export function lotsOf(raw) {
   else if (diff > 0) {
     const target = lots.find((l) => l.expiry && l.expiry === rawExp) || lots[lots.length - 1];
     if (target) target.qty += diff;
-    else lots.push({ id: newLotId(), lotNo: '', expiry: rawExp, qty: diff });
+    else lots.push({ id: 'L0', lotNo: '', expiry: rawExp, qty: diff });
   }
   for (const l of lots.filter((x) => !String(x.lotNo || '').trim())) l.lotNo = nextLotNo(lots);
   return lots;

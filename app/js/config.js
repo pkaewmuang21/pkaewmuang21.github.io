@@ -34,7 +34,7 @@ export const LOW_STOCK = 25;          // คงเหลือต่ำกว่
 export const EXPIRY_WARN_DAYS = 90;   // หมดอายุภายในกี่วัน = ใกล้หมดอายุ
 
 // Task 2 — งานยาใน Task Center
-export const QUARTERLY_INSPECTION_DAY = 23;              // สร้าง Quarterly Stock Inspection วันที่ 23 ของ มี.ค./มิ.ย./ก.ย./ธ.ค. (Due = สิ้นเดือน)
+export const QUARTERLY_INSPECTION_DAY = 23;              // สร้าง Stock Inspection วันที่ 23 ของทุกเดือน (Due = สิ้นเดือน) · ชื่อเดิมจากตอนตรวจรายไตรมาส
 export const PROCUREMENT_MONTHS = [1, 3, 5, 7, 9, 11];    // เดือนที่มีรอบจัดซื้อยา (สร้าง Card วันที่ 1 · Due = สิ้นเดือน)
 // รายชื่อ site ตั้งต้นของใบสั่งยา (ตามไฟล์ ขออนุมัติซื้อยา.xlsx) — แก้ได้ที่หน้าตั้งค่า เก็บใน taskMeta/procurement
 // id: a-z 0-9 - (ใช้เป็น key ใน Card ห้ามเปลี่ยนเมื่อมีข้อมูลแล้ว) · hq: site หลักที่มีสต็อก (มีได้ site เดียว)
