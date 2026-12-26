@@ -9,6 +9,7 @@ import { VITALS, PAIN_TEXT, allergyHit, medStatus } from '../core/clinical.js';
 import { MODE, FOLLOWUP_WORKING_DAYS } from '../config.js';
 import { addWorkingDays } from '../core/holidays.js';
 import * as api from '../data/api.js';
+import { queueDay } from '../data/emr-sync.js';
 import { refreshMedTasks } from '../data/med-tasks.js';
 
 const ADVICE_CHIPS = ['หากอาการไม่ดีขึ้นใน 3 วันให้พบแพทย์', 'พักผ่อนให้เพียงพอ', 'ดื่มน้ำมากๆ', 'รับประทานยาตามฉลาก'];
@@ -773,6 +774,7 @@ async function save() {
       card.referral = { hospital: f.referHospital.trim(), referralDate, dueDate: due.date };
     }
     const { id: opdId, stockErrors } = await api.addOpdCard(st.empId, card, session.staff);
+    queueDay(card.visitDate.slice(0, 10), session.staff.location); // ยอดรายวันไป Google Sheet
     if (card.medicines?.length) refreshMedTasks({ force: true }); // ตัดสต็อกแล้ว → ตรวจ Low Stock ใหม่
     clearDraft();
     if (card.referral) {

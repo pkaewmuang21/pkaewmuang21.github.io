@@ -333,6 +333,9 @@ function sec3(k) {
   </div>`;
 }
 
+const csPct = (v) => (v === null ? 'N/A' : `${f2(v)}%`);
+/** ด้านที่เพิ่มในแบบประเมินปี 2027 — ไม่แสดงเมื่อช่วงนั้นไม่มีข้อมูล */
+const csAspects = (c) => (c.hand === null && c.info === null ? [] : [['การล้างมือ', csPct(c.hand)], ['การให้ข้อมูล', csPct(c.info)]]);
 function sec4(k) {
   const f = failed('csat', 'Google Sheets'); if (f) return html`<div class="dbody">${f}</div>`;
   const c = k.cs, p = k.csCmp;
@@ -347,7 +350,8 @@ function sec4(k) {
       <div class="ch-hd"><b>KPI ความพึงพอใจ (รายเดือน) ปี ${k.csYear + 543}</b>
         <span class="ch-sub"><b class="kval">${c.meet === null ? 'N/A' : `${f2(c.meet)}%`}</b> / เป้า ${CSAT_KPI_TARGET}% ${c.meet === null ? '' : pass ? html`<b class="up">✓ ผ่าน</b>` : html`<b class="dn">✕ ต่ำกว่าเป้า</b>`}</span></div>
       ${kpiSvg(k.csMonths)}
-      ${c.blankVisits ? html`<p class="dx-note">⚠ ชีตยังไม่กรอกจำนวนผู้รับบริการ ${c.blankVisits} วัน (Response Rate อาจสูงกว่าจริง)</p>` : ''}
+      ${c.hand === null && c.info === null ? '' : html`<div class="cs-asp">${[['การล้างมือของพยาบาล', c.hand], ['การให้ข้อมูลของพยาบาล', c.info]].map(([l, v]) => html`<button type="button" data-open="csat"><span>${l}</span><b>${csPct(v)}</b></button>`)}</div>`}
+      ${c.blankVisits ? html`<p class="dx-note">⚠ ไม่มีจำนวนผู้รับบริการ ${c.blankVisits} วัน (Response Rate อาจสูงกว่าจริง)</p>` : ''}
     </div>
   </div>`;
 }
@@ -469,11 +473,13 @@ function coRows(list) {
   }));
 }
 function csRows(list) {
+  const sc = (v) => (v === null || v === undefined ? '-' : `${f2(v)} / 5 (${f2(v * 20)}%)`);
+  const has = (r) => r.responses && r.score !== null;
   return list.map((r) => ({
     key: r.date, sort: { date: r.date },
-    cells: [dt(r.date), r.visitsBlank ? 'ไม่ได้กรอก' : num(r.visits), num(r.responses), r.visits ? `${f2((r.responses / r.visits) * 100)}%` : '-', r.responses ? f2(r.score) : '-', r.responses ? `${f2(r.score * 20)}%` : '-'],
+    cells: [dt(r.date), r.visitsBlank ? 'ไม่ได้กรอก' : num(r.visits), num(r.responses), r.visits ? `${f2((r.responses / r.visits) * 100)}%` : '-', has(r) ? f2(r.score) : '-', has(r) ? `${f2(r.score * 20)}%` : '-'],
     text: r.date,
-    detail: () => kv([['วันที่', dt(r.date)], ['ผู้รับบริการ', r.visitsBlank ? 'ไม่ได้กรอก' : num(r.visits)], ['ผู้ตอบแบบประเมิน', num(r.responses)], ['คะแนนเฉลี่ย', r.responses ? `${f2(r.score)} / 5 (${f2(r.score * 20)}%)` : '-'], ['แหล่งข้อมูล', `Google Sheets · ${r.src || 'Daily_Summary'}`]]),
+    detail: () => kv([['วันที่', dt(r.date)], ['ผู้รับบริการ', r.visitsBlank ? 'ไม่ได้กรอก' : num(r.visits)], ['ผู้ตอบแบบประเมิน', num(r.responses)], ['ความพึงพอใจโดยรวม', has(r) ? sc(r.score) : '-'], ...(r.hand === undefined ? [] : [['การล้างมือของพยาบาล', sc(r.hand)], ['การให้ข้อมูลของพยาบาล', sc(r.info)]]), ['แหล่งข้อมูล', `Google Sheets · ${r.src || 'Daily_Summary'}`]]),
   }));
 }
 const kv = (rows) => html`<dl class="dkv">${rows.map(([a, b]) => html`<dt>${a}</dt><dd>${b}</dd>`)}</dl>`;
@@ -503,8 +509,8 @@ function drawerSpec(id) {
   }
   if (id.startsWith('oa:') && k.oa) { const t = D.OTHER_ACTIVITY_TYPES[Number(id.slice(3))]; const list = k.oa[t]; if (list) return { title: `Other Activities · ${t}`, sub: per, summary: [['จำนวน', `${list.length} เคส`], ['แหล่งข้อมูล', 'Coordination ที่ติดแท็ก']], cols: ['Code', 'Workstream', 'เรื่อง', 'ผู้ประสานงาน', 'สถานะ'], rows: coRows(list) }; }
   if (id.startsWith('csat:') && D.store.csat.data) { const mk = id.slice(5); const [yy, mm] = mk.split('-').map(Number); const a = mk + '-01', b = ymd(new Date(yy, mm, 0)); const c = C.csat(D.store.csat.data.rows, a, b);
-    return { title: `Customer Satisfaction · ${TH_MON[mm - 1]} ${yy + 543}`, sub: rangeText(a, b), summary: [['Satisfaction', c.meet === null ? 'N/A' : `${f2(c.meet)}%`], ['Response Rate', c.rate === null ? 'N/A' : `${f2(c.rate)}%`], ['เป้า KPI', `${CSAT_KPI_TARGET}%`]], cols: ['วันที่', 'ผู้รับบริการ', 'ผู้ตอบ', 'Response', 'คะแนน', '%'], rows: csRows(c.rows) }; }
-  if (id === 'csat' && k.cs) return { title: 'Customer Satisfaction', sub: per, summary: [['Satisfaction', k.cs.meet === null ? 'N/A' : `${f2(k.cs.meet)}% (${f2(k.cs.score)}/5)`], ['Response Rate', k.cs.rate === null ? 'N/A' : `${f2(k.cs.rate)}%`], ['เป้า KPI', `${CSAT_KPI_TARGET}%`]], cols: ['วันที่', 'ผู้รับบริการ', 'ผู้ตอบ', 'Response', 'คะแนน', '%'], rows: csRows(k.cs.rows) };
+    return { title: `Customer Satisfaction · ${TH_MON[mm - 1]} ${yy + 543}`, sub: rangeText(a, b), summary: [['Satisfaction', c.meet === null ? 'N/A' : `${f2(c.meet)}%`], ['Response Rate', c.rate === null ? 'N/A' : `${f2(c.rate)}%`], ...csAspects(c), ['เป้า KPI', `${CSAT_KPI_TARGET}%`]], cols: ['วันที่', 'ผู้รับบริการ', 'ผู้ตอบ', 'Response', 'คะแนน', '%'], rows: csRows(c.rows) }; }
+  if (id === 'csat' && k.cs) return { title: 'Customer Satisfaction', sub: per, summary: [['Satisfaction', k.cs.meet === null ? 'N/A' : `${f2(k.cs.meet)}% (${f2(k.cs.score)}/5)`], ['Response Rate', k.cs.rate === null ? 'N/A' : `${f2(k.cs.rate)}%`], ...csAspects(k.cs), ['เป้า KPI', `${CSAT_KPI_TARGET}%`]], cols: ['วันที่', 'ผู้รับบริการ', 'ผู้ตอบ', 'Response', 'คะแนน', '%'], rows: csRows(k.cs.rows) };
   return null;
 }
 

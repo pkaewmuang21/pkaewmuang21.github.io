@@ -57,12 +57,16 @@ export const SS_LEAD_TIME_WEEKS = 2;     // ระยะรอยาหลัง
 export const SS_SERVICE_Z = 1.65;        // ระดับบริการ 95%
 export const SS_REVIEW_WEEKS = 61 / 7;   // ระยะห่างรอบจัดซื้อ (ทุก 2 เดือน ≈ 8.7 สัปดาห์)
 
+// ส่งยอดบริการรายวันไป Google Sheet — URL /exec ของ Apps Script (วิธีติดตั้ง: apps-script/emr-daily/README.md) · '' = ปิด
+export const EMR_SYNC_URL = 'https://script.google.com/macros/s/AKfycbxadYzRPUfKl8DBWGxJjdkP2cjpMUgvx5MI4FAEq3JzEIEEm4PfCgIXEN_FMisRivThsA/exec';
+
 // Dashboard (Clinic Operations Executive Dashboard — Phase 1)
 export const ORG_NAME = 'ห้องพยาบาล · สำนักงานใหญ่';   // ชื่อองค์กร/หน่วยงานบนหัว PDF — แก้ได้
 export const CLINIC_OPEN_WEEKDAYS = [1, 2, 3, 4, 5];   // วันเปิดให้บริการ (0 = อาทิตย์ … 6 = เสาร์) · ไม่นับวันหยุดนักขัตฤกษ์
 export const CSAT_SHEET_ID = '1qOLytLNplYmxZTauj6qF1S92rbO6yQUU4g1k10fKdh8'; // Google Sheet ความพึงพอใจ (ต้องแชร์ลิงก์ให้ดูได้)
 export const CSAT_SHEET_TAB = 'Daily_Summary';
 export const CSAT_SHEET_OLD_TAB = 'OLD_Summary'; // ข้อมูลย้อนหลัง · ใช้เฉพาะวันก่อนวันแรกของ Daily_Summary
+export const CSAT_NEW_FROM = '2026-12-28'; // ตั้งแต่วันนี้ใช้ชีต 2027_VOC ผ่าน Apps Script (EMR_SYNC_URL) · ก่อนหน้านี้ใช้ CSAT_SHEET_ID
 export const DASH_REFRESH_MIN = 5;        // Clinic Web App + Task Center
 export const DASH_CSAT_REFRESH_MIN = 15;  // Google Sheets
 export const CSAT_KPI_TARGET = 95;        // เป้า KPI ความพึงพอใจ (%)

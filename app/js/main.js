@@ -1,6 +1,7 @@
 // จุดเริ่มของแอป
 import { initFirebase, warmFunctions } from './core/firebase.js';
 import { watchAuth, loginWithGoogle } from './core/session.js';
+import { startEmrSync } from './data/emr-sync.js';
 import { defineRoute, onRoute, startRouter } from './core/router.js';
 import { html, icon, busy, toast } from './core/ui.js';
 import { renderShell, setActiveNav } from './views/shell.js';
@@ -67,6 +68,7 @@ async function boot() {
       const view = renderShell(root);
       onRoute(setActiveNav);
       startRouter('tasks', view);
+      startEmrSync();
     } else if (state === 'denied') {
       started = false;
       renderLogin('บัญชีนี้ไม่ได้รับสิทธิ์ใช้งานระบบ');

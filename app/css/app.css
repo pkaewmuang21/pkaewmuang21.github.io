@@ -652,6 +652,8 @@ mark{background:#FFF0B3;color:inherit;border-radius:3px;padding:0 1px}
 .dbody.cs{flex-direction:row;gap:14px}
 .cs-side{flex:none;width:160px;display:flex;flex-direction:column;gap:8px}.cs-side .dtile{flex:1;justify-content:center}
 .dbody.cs>.dash-chart{flex:1}
+.cs-asp{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:6px}
+.cs-asp button{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 10px;border:1px solid transparent;border-radius:8px;background:var(--t);font:inherit;font-size:13px;color:inherit;text-align:left;cursor:pointer}.cs-asp button:hover{border-color:var(--c)}.cs-asp b{font-size:15px;color:#0A2463}
 @media (max-width:640px){.dbody.cs{flex-direction:column}.cs-side{width:auto;flex-direction:row}}
 .dash-wait{padding:18px;text-align:center;color:var(--ink-2);font-size:13px;display:flex;flex-direction:column;align-items:center;gap:4px}
 .dash-wait.bad{color:var(--danger)}.dash-wait small{color:var(--ink-3)}

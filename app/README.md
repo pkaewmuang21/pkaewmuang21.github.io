@@ -143,12 +143,19 @@ query ที่ใช้มีแค่เงื่อนไขเท่าก�
 - เป้าหมายรอบจัดซื้อ = d × (8.7 + 2) + 1.65 × σ × √10.7 · จำนวนแนะนำ = เป้าหมาย − คงเหลือ (เติมให้ในรอบจัดซื้อ)
 - ค่าคงที่อยู่ใน config.js (SS_*)
 
+### ส่งยอดรายวันไป Google Sheet
+`js/data/emr-sync.js` + `js/core/daily-counts.js` · ฝั่งรับ: `apps-script/emr-daily/` (วิธีติดตั้ง + นิยามยอด)
+
+- เปิดใช้โดยใส่ `EMR_SYNC_URL` ใน `config.js` (ว่าง = ปิด) · โหมด mock / emu ลงแท็บ `EMR_Daily_TEST` โดยใส่รหัสทดสอบเมื่อกด "ส่งยอดใหม่" ครั้งแรก
+- ส่งเมื่อ login และทุกครั้งที่บันทึกการรักษา (นับใหม่ทั้งวันตามวันรับบริการ) · ส่งไม่สำเร็จ = ส่งซ้ำเอง · ปุ่ม "ส่งยอดใหม่" ที่หน้ารายงาน
+
 ### Dashboard — Executive Summary (#/dashboard)
 อ่านอย่างเดียว · หน้าเดียวแนวนอน · ไฟล์: `js/views/dashboard.js` (หน้าจอ + Drawer + PDF), `js/core/dashboard-calc.js` (Business Rules), `js/data/dashboard-data.js` (โหลดข้อมูล)
 
 - **แหล่งข้อมูล** (แต่ละแหล่ง retry 3 ครั้ง · ล้มเหลว = แสดงข้อมูลล่าสุดพร้อม "Data Not Updated" + เวลา)
   - Clinic Web App: `opdCard` + `employees` · Task Center: `followups`, `tasks`, `coordinations` — Refresh อัตโนมัติทุก `DASH_REFRESH_MIN` (5) นาที
-  - Google Sheets `CSAT_SHEET_ID` แท็บ `Daily_Summary` + `OLD_Summary` (ข้อมูลย้อนหลัง · ใช้เฉพาะวันก่อนวันแรกของ `Daily_Summary` — ช่วงที่ซ้อนกันใช้ `Daily_Summary`) (ต้องแชร์ลิงก์ให้ดูได้) — ทุก `DASH_CSAT_REFRESH_MIN` (15) นาที · ใช้เฉพาะแถวที่มี Helper Column
+  - ความพึงพอใจตั้งแต่ `CSAT_NEW_FROM` (28 ธ.ค. 2026): ชีต `2027_VOC` + ยอดผู้รับบริการจาก `EMR_Daily` ผ่าน Apps Script (เฉพาะค่าเฉลี่ยรายวัน · 3 ด้าน) · โหมด mock / emu ใช้ตั้งแต่คำตอบแรก เมื่อใส่รหัสทดสอบแล้ว
+  - ก่อนหน้านั้น: Google Sheets `CSAT_SHEET_ID` แท็บ `Daily_Summary` + `OLD_Summary` (ข้อมูลย้อนหลัง · ใช้เฉพาะวันก่อนวันแรกของ `Daily_Summary` — ช่วงที่ซ้อนกันใช้ `Daily_Summary`) (ต้องแชร์ลิงก์ให้ดูได้) — ทุก `DASH_CSAT_REFRESH_MIN` (15) นาที · ใช้เฉพาะแถวที่มี Helper Column
   - ผู้ใช้ทั่วไปเห็นเฉพาะ location ของตัวเอง (opdCard/followups) · Admin เห็นทุก location
 - **KPI**: Total Visits · Avg. Daily Visits = Visits ÷ วันเปิดบริการ (`CLINIC_OPEN_WEEKDAYS` ไม่นับวันหยุดนักขัตฤกษ์) · Observe = ประเภทบริการ "ใช้ห้องสังเกตอาการ" · Accident = ประเภทบริการ "อุบัติเหตุ" · Emergency = ESI 1–2 · Referrals · Hospital Expense = เฉพาะ `expenseStatus = received` ตามวันส่งต่อ + Expense ย้อนหลังของ Referral เก่า (`referralExpenses`) ตามวันรับบริการ (ซ่อน/แสดงด้วยสวิตช์ จำค่าใน localStorage)
 - **Service Trend**: เส้น = งวดที่เลือก · พื้นแรเงา = งวดเทียบ (วางตามลำดับวัน/สัปดาห์/เดือนที่เปิดบริการ ไม่ใช่วันที่ตรงกัน)

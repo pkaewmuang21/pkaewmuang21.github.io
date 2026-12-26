@@ -6,6 +6,7 @@ import { dateMedium, dateShort, ymd, toDate } from '../core/format.js';
 import { serviceOf, isReferral, systemColors, systemPill } from '../core/codes.js';
 import * as api from '../data/api.js';
 import * as co from '../data/coord.js';
+import { emrSyncOn, ensureTestKey, resendRange } from '../data/emr-sync.js';
 
 const TABS = [
   { id: 'serviceType', label: 'ประเภทบริการ', ic: 'stethoscope' },
@@ -165,7 +166,7 @@ function renderShell() {
     <div class="page">
       <div class="page-head">
         <div><h1>รายงาน</h1><p>สรุปการให้บริการห้องพยาบาลตามช่วงเวลา</p></div>
-        <div class="tools"><button type="button" class="btn" data-export disabled>${icon('download')}Export Excel</button></div>
+        <div class="tools">${emrSyncOn() ? html`<button type="button" class="btn" data-resend title="ส่งยอดของช่วงวันที่ที่เลือกไป Google Sheet">${icon('upload')}ส่งยอดใหม่</button>` : ''}<button type="button" class="btn" data-export disabled>${icon('download')}Export Excel</button></div>
       </div>
       <div class="filters" data-filters></div>
       <div class="rtabs" role="tablist" aria-label="ประเภทรายงาน" data-tabs>
@@ -180,6 +181,23 @@ function renderShell() {
     st.tab = b.dataset.tab; renderTabs(); syncParams(); renderBody();
   });
   $('[data-export]', root).addEventListener('click', doExport);
+  $('[data-resend]', root)?.addEventListener('click', doResend);
+}
+
+/** ส่งยอดรายวันของช่วงที่เลือกไป Google Sheet อีกครั้ง */
+async function doResend(e) {
+  const btn = e.currentTarget;
+  if (!st.loc) { toast('เลือก Location ก่อน', 'ส่งยอดได้ครั้งละ 1 location', 'warn'); return; }
+  if (!ensureTestKey()) return;
+  busy(btn, true, 'กำลังส่ง...');
+  try {
+    const n = await resendRange(st.from, st.to, st.loc);
+    toast(n ? 'ส่งยอดแล้ว' : 'ไม่มียอดให้ส่ง', n ? `${n} วัน · ${rangeText(st.from, st.to)}` : rangeText(st.from, st.to), n ? 'ok' : 'info');
+  } catch (x) {
+    console.error('resend', x);
+    toast('ส่งยอดไม่สำเร็จ', { unauthorized: 'ไม่มีสิทธิ์ส่งยอด (โหมดทดสอบ: รหัสทดสอบไม่ถูกต้อง)', invalid_data: x.message, error: x.message }[x.code] || 'ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง', 'err', 8000);
+  }
+  busy(btn, false);
 }
 
 function renderTabs() {

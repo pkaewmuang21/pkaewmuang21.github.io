@@ -165,9 +165,11 @@ export function otherActivities(cards, from, to) {
 export function csat(rows, from, to) {
   const r = rows.filter((x) => inRange(x.date, from, to));
   const V = r.reduce((s, x) => s + x.visits, 0), N = r.reduce((s, x) => s + x.responses, 0);
-  const scored = r.filter((x) => x.responses > 0);
-  const score = scored.length ? scored.reduce((s, x) => s + x.score, 0) / scored.length : null;
-  return { rows: r, hasData: r.length > 0, visits: V, responses: N, rate: V ? r2((N / V) * 100) : null, score: r2(score), meet: score === null ? null : r2((score / 5) * 100), blankVisits: r.filter((x) => x.visitsBlank).length };
+  // ค่าเฉลี่ยของคะแนนรายวัน เฉพาะวันที่มีคนตอบข้อนั้น (hand / info มีตั้งแต่ชีตปี 2027)
+  const mean = (key) => { const a = r.filter((x) => x.responses > 0 && x[key] !== null && x[key] !== undefined); return a.length ? a.reduce((s, x) => s + x[key], 0) / a.length : null; };
+  const pct = (v) => (v === null ? null : r2((v / 5) * 100));
+  const score = mean('score');
+  return { rows: r, hasData: r.length > 0, visits: V, responses: N, rate: V ? r2((N / V) * 100) : null, score: r2(score), meet: pct(score), hand: pct(mean('hand')), info: pct(mean('info')), blankVisits: r.filter((x) => x.visitsBlank).length };
 }
 
 /** ช่วงเวลาของกราฟ: 1–31 วัน = รายวัน · 32–90 = รายสัปดาห์ · >90 = รายเดือน */
@@ -181,7 +183,7 @@ export function bucketKey(d, gran) {
 export function csatTrend(rows, from, to) {
   const gran = granOf(from, to);
   const m = new Map();
-  rows.filter((x) => inRange(x.date, from, to) && x.responses > 0).forEach((x) => {
+  rows.filter((x) => inRange(x.date, from, to) && x.responses > 0 && x.score !== null).forEach((x) => {
     const k = bucketKey(x.date, gran); const b = m.get(k) || { key: k, from: x.date, to: x.date, sum: 0, n: 0 };
     b.to = x.date; b.sum += x.score; b.n++; m.set(k, b);
   });

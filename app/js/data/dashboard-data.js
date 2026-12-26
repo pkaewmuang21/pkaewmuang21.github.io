@@ -1,10 +1,12 @@
 // Dashboard — โหลดข้อมูลจากแหล่งต้นทาง (อ่านอย่างเดียว) เป็น snapshot เดียว
 //   clinic : บันทึกการรักษา (opdCard) + พนักงาน (แสดง CN/แผนกใน drawer)
 //   tasks  : followups (Task 1) + tasks (Task 2) + coordinations (Task 3)
-//   csat   : Google Sheets — Customer Satisfaction (แท็บ Daily_Summary + OLD_Summary ย้อนหลัง)
+//   csat   : Google Sheets — Customer Satisfaction (ก่อน CSAT_NEW_FROM: แท็บ Daily_Summary + OLD_Summary · ตั้งแต่วันนั้น: ชีต 2027_VOC ผ่าน Apps Script)
 // แต่ละแหล่ง retry 3 ครั้ง · ล้มเหลว = ใช้ข้อมูลล่าสุดที่สำเร็จ พร้อมเวลา (ไม่แสดงเสมือนข้อมูลล่าสุด)
 import { fb } from '../core/firebase.js';
-import { CSAT_SHEET_ID, CSAT_SHEET_TAB, CSAT_SHEET_OLD_TAB } from '../config.js';
+import { CSAT_SHEET_ID, CSAT_SHEET_TAB, CSAT_SHEET_OLD_TAB, CSAT_NEW_FROM, MODE } from '../config.js';
+import { fetchSatisfaction } from './emr-sync.js';
+import { ymd } from '../core/format.js';
 import * as api from './api.js';
 import { session } from '../core/session.js';
 
@@ -69,6 +71,20 @@ export async function refresh(ids = SOURCES.map((s) => s.id), onChange = () => {
  *  รวม Daily_Summary + OLD_Summary (ข้อมูลย้อนหลัง) · ช่วงที่ซ้อนกันใช้ Daily_Summary
  *  (OLD_Summary ใช้เฉพาะวันก่อนวันแรกของ Daily_Summary — ตรงกับสรุปรายเดือนในชีต) */
 export async function fetchCsat() {
+  const [before, now] = await Promise.all([fetchCsat2026(), fetchCsatNew()]);
+  // โหมดทดสอบ: เริ่มใช้ชีตใหม่ตั้งแต่คำตอบแรก เพื่อดูผลก่อนถึง CSAT_NEW_FROM
+  const from = MODE === 'firebase' ? CSAT_NEW_FROM : now.find((x) => x.responses)?.date || CSAT_NEW_FROM;
+  return [...before.filter((x) => x.date < from), ...now.filter((x) => x.date >= from)];
+}
+/** ชีต 2027_VOC (3 ด้าน) + ยอดผู้รับบริการจาก EMR_Daily — ก่อนถึง CSAT_NEW_FROM ยังไม่ต้องอ่าน */
+async function fetchCsatNew() {
+  if (MODE === 'firebase' && ymd(new Date()) < CSAT_NEW_FROM) return [];
+  return ((await fetchSatisfaction()) || []).map((x) => ({
+    date: x.date, src: '2027_VOC', visits: x.visits || 0, visitsBlank: x.visits === null, responses: x.responses,
+    rate: x.visits ? x.responses / x.visits : null, score: x.overall, hand: x.hand, info: x.info,
+  }));
+}
+async function fetchCsat2026() {
   const [daily, old] = await Promise.all([fetchCsatTab(CSAT_SHEET_TAB), fetchCsatTab(CSAT_SHEET_OLD_TAB)]);
   const first = daily.reduce((m, x) => (!m || x.date < m ? x.date : m), '');
   return [...daily, ...old.filter((x) => !first || x.date < first)].sort((x, y) => x.date.localeCompare(y.date));
